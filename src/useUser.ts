@@ -1,67 +1,48 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as Location from 'expo-location';
-import { PRESENTATION, SERVICE } from './city';
+import { BUNA_ZIUA, SERVICE } from './city';
 import { inBox, type LngLat } from './geo';
 
 export function useUser() {
   const [gps, setGps] = useState<LngLat | null>(null);
-  const [allowPreview, setAllowPreview] = useState(false);
-  const [override, setOverride] = useState<LngLat | null>(null);
+  const [shared, setShared] = useState(false);
+  const watch = useRef<Location.LocationSubscription | null>(null);
 
   useEffect(() => {
-    let sub: Location.LocationSubscription | null = null;
-    let alive = true;
-    const timer = setTimeout(() => setAllowPreview(true), 1600);
-
-    (async () => {
-      try {
-        const permission = await Location.requestForegroundPermissionsAsync();
-        if (!alive) return;
-        if (permission.status !== 'granted') {
-          setAllowPreview(true);
-          return;
-        }
-        sub = await Location.watchPositionAsync(
-          {
-            accuracy: Location.Accuracy.Balanced,
-            timeInterval: 2000,
-            distanceInterval: 5,
-          },
-          (pos) => {
-            setGps({ lon: pos.coords.longitude, lat: pos.coords.latitude });
-          },
-        );
-      } catch {
-        if (alive) setAllowPreview(true);
-      }
-    })();
-
     return () => {
-      alive = false;
-      clearTimeout(timer);
-      sub?.remove();
+      watch.current?.remove();
     };
   }, []);
 
-  const point = override ?? gps ?? (allowPreview ? PRESENTATION : null);
-  const source: 'pending' | 'gps' | 'preview' = override
-    ? 'preview'
-    : gps
-      ? 'gps'
-      : allowPreview
-        ? 'preview'
-        : 'pending';
-  const inside = point ? inBox(point, SERVICE) : false;
+  async function share() {
+    setShared(true);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== 'granted') return;
+      watch.current?.remove();
+      watch.current = await Location.watchPositionAsync(
+        {
+          accuracy: Location.Accuracy.Balanced,
+          timeInterval: 8000,
+          distanceInterval: 20,
+        },
+        (pos) => {
+          setGps({ lon: pos.coords.longitude, lat: pos.coords.latitude });
+        },
+      );
+    } catch {
+      setGps(null);
+    }
+  }
+
+  const here = gps && inBox(gps, SERVICE) ? gps : null;
+  const point = shared ? (here ?? BUNA_ZIUA) : null;
+  const source: 'idle' | 'gps' | 'neighborhood' = !shared ? 'idle' : here ? 'gps' : 'neighborhood';
 
   return {
     point,
     source,
-    inside,
-    showCity() {
-      setOverride(PRESENTATION);
-    },
-    useMine() {
-      setOverride(null);
-    },
+    inside: point != null,
+    share,
   };
 }

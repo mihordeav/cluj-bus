@@ -54,7 +54,8 @@ export function RideMap(props: RideMapProps) {
     const now = Date.now();
     if (now - lastCamera.current < 1200) return;
     lastCamera.current = now;
-    const selected = fleet.vehicles.find((vehicle) => vehicle.id === current.selectedId) ?? null;
+    const markers = current.vehicles ?? fleet.vehicles;
+    const selected = markers.find((vehicle) => vehicle.id === current.selectedId) ?? null;
     const points: LngLat[] = [];
     if (current.user) points.push(current.user);
     if (current.pickup) points.push(current.pickup.point);
@@ -84,9 +85,11 @@ export function RideMap(props: RideMapProps) {
     );
   }, [frame, props.follow, props.selectedId, props.bottomInset]);
 
-  const selected = fleet.vehicles.find((vehicle) => vehicle.id === props.selectedId) ?? null;
-  const route = selected && props.pickup ? lineFor(selected, props.pickup) : [];
-  const buses = fleet.vehicles.filter((vehicle) => props.showOthers || vehicle.id === props.selectedId);
+  const markers = props.vehicles ?? fleet.vehicles;
+  const selected = markers.find((vehicle) => vehicle.id === props.selectedId) ?? null;
+  const route =
+    props.path != null ? props.path : selected && props.pickup && 'routeId' in selected ? lineFor(selected as LiveVehicle, props.pickup) : [];
+  const buses = markers.filter((vehicle) => props.showOthers || vehicle.id === props.selectedId);
   const gold = GOLD[props.theme];
 
   return (
@@ -96,10 +99,10 @@ export function RideMap(props: RideMapProps) {
       provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
       customMapStyle={props.theme === 'dark' ? darkStyle : lightStyle}
       initialRegion={{
-        latitude: 46.771,
-        longitude: 23.59,
-        latitudeDelta: 0.08,
-        longitudeDelta: 0.08,
+        latitude: 46.746,
+        longitude: 23.604,
+        latitudeDelta: 0.03,
+        longitudeDelta: 0.03,
       }}
       onPanDrag={props.onGesture}
       rotateEnabled={false}

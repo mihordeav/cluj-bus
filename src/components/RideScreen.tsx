@@ -7,8 +7,9 @@ import {
   Text,
   View,
 } from 'react-native';
-import { assign, etaParts, walkLabel } from '../assign';
-import { fleet, model } from '../city';
+import { assign, distanceLabel, etaParts, walkLabel } from '../assign';
+import { fleet, model, type StopOnRoute } from '../city';
+import { useLive } from '../live';
 import { RideMap } from './RideMap';
 import { font, themes, type Theme, type ThemeName } from '../theme';
 import { useUser } from '../useUser';
@@ -17,6 +18,7 @@ type Phase = 'offer' | 'tracking' | 'arrived';
 
 export function RideScreen() {
   const user = useUser();
+  const live = useLive(user.point);
   const [themeName, setThemeName] = useState<ThemeName>('dark');
   const [phase, setPhase] = useState<Phase>('offer');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -41,10 +43,38 @@ export function RideScreen() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  const ride = useMemo(() => {
-    if (!user.point || !user.inside) return null;
+  const sample = useMemo(() => {
+    if (!user.point || !user.inside || live.status === 'live') return null;
     return assign(user.point, fleet.vehicles, model.stops);
-  }, [user.point, user.inside, tick]);
+  }, [user.point, user.inside, live.status, tick]);
+
+  const ride = useMemo(() => {
+    const board = live.board;
+    const stop = board?.stop;
+    if (live.status !== 'live' || !board || !stop) return sample;
+    const pickup: StopOnRoute = {
+      id: 'live',
+      name: stop.name,
+      routeId: 'live',
+      line: '',
+      along: 0,
+      point: { lon: stop.lon, lat: stop.lat },
+    };
+    return {
+      pickup,
+      walkM: stop.walkM,
+      options: board.arrivals.map((bus) => ({
+        vehicleId: bus.id,
+        fleet: bus.fleet,
+        line: bus.line,
+        headsign: bus.headsign || 'stație',
+        routeId: 'live',
+        etaSeconds: bus.etaSeconds,
+        remainingM: bus.remainingM,
+        stop: pickup,
+      })),
+    };
+  }, [live.status, live.board, sample]);
 
   const options = ride?.options ?? [];
 
@@ -76,13 +106,24 @@ export function RideScreen() {
     <View style={[styles.root, { backgroundColor: theme.sheet }]}>
       <RideMap
         theme={themeName}
-        user={user.inside ? user.point : user.point}
+        user={user.point}
         pickup={phase === 'offer' || shown ? ride?.pickup ?? null : null}
         selectedId={shown?.vehicleId ?? null}
         showOthers={phase === 'offer'}
         follow={follow}
         bottomInset={sheetH}
         onGesture={() => setFollow(false)}
+        vehicles={
+          live.status === 'live'
+            ? live.markers.map((bus) => ({
+                id: bus.id,
+                line: bus.line,
+                bearing: bus.bearing,
+                point: { lon: bus.lon, lat: bus.lat },
+              }))
+            : undefined
+        }
+        path={live.status === 'live' ? [] : undefined}
       />
 
       <View style={[styles.chrome, { paddingTop: top }]} pointerEvents="box-none">
@@ -91,9 +132,10 @@ export function RideScreen() {
             <View style={[styles.wordChip, { backgroundColor: theme.sheet }]}>
               <Text style={[styles.word, { color: theme.ink, fontFamily: font.light }]}>CLUJ BUS</Text>
             </View>
-            {user.source === 'preview' && user.inside ? (
+            {user.source !== 'idle' ? (
               <Text style={[styles.preview, { color: theme.muted, fontFamily: font.regular }]}>
-                Prezentare
+                {live.status === 'live' ? 'Live' : 'Simulare'}
+                {user.source === 'neighborhood' ? ' · Bună Ziua' : ''}
               </Text>
             ) : null}
           </View>
@@ -113,7 +155,7 @@ export function RideScreen() {
             </Pressable>
             <Pressable
               onPress={() => {
-                user.useMine();
+                user.share();
                 setFollow(true);
               }}
               style={[styles.iconButton, { borderColor: theme.hair, backgroundColor: theme.sheet }]}
@@ -151,9 +193,9 @@ export function RideScreen() {
         <View style={[styles.grabber, { backgroundColor: theme.gold }]} />
         <SheetBody
           theme={theme}
-          pending={user.source === 'pending'}
+          pending={user.source === 'idle'}
           inside={user.inside}
-          preview={user.source === 'preview'}
+          preview={live.status !== 'live'}
           stopName={ride?.pickup?.name ?? null}
           walk={ride ? walkLabel(ride.walkM) : ''}
           phase={phase}
@@ -175,7 +217,7 @@ export function RideScreen() {
             setFollow(true);
           }}
           onShowCity={() => {
-            user.showCity();
+            user.share();
             setFollow(true);
           }}
         />
@@ -205,8 +247,16 @@ function SheetBody(props: {
   if (props.pending) {
     return (
       <View>
-        <Text style={[styles.eyebrow, { color: theme.muted, fontFamily: font.medium }]}>CLUJ-NAPOCA</Text>
-        <Text style={[styles.title, { color: theme.ink, fontFamily: font.medium }]}>Te localizăm</Text>
+        <Text style={[styles.eyebrow, { color: theme.muted, fontFamily: font.medium }]}>BUNĂ ZIUA</Text>
+        <Text style={[styles.title, { color: theme.ink, fontFamily: font.medium }]}>Unde ești</Text>
+        <Text style={[styles.sub, { color: theme.muted, fontFamily: font.regular }]}>
+          După share locație îți arăt stația de lângă tine, în cât timp vine autobuzul și unde este acum.
+        </Text>
+        <Pressable onPress={props.onShowCity} style={[styles.button, { backgroundColor: theme.button }]}>
+          <Text style={[styles.buttonText, { color: theme.buttonText, fontFamily: font.medium }]}>
+            Share locația
+          </Text>
+        </Pressable>
       </View>
     );
   }
@@ -248,7 +298,7 @@ function SheetBody(props: {
   return (
     <View>
       <Text style={[styles.eyebrow, { color: theme.muted, fontFamily: font.medium }]}>
-        {arrived ? 'A AJUNS' : props.phase === 'tracking' ? 'SE APROPIE' : 'CLUJ-NAPOCA'}
+        {arrived ? 'A AJUNS' : props.phase === 'tracking' ? 'SE APROPIE' : 'CEA MAI APROPIATĂ'}
       </Text>
 
       {props.phase === 'offer' ? (
@@ -303,7 +353,7 @@ function SheetBody(props: {
                     spre {option.headsign}
                   </Text>
                   <Text style={[styles.fleet, { color: theme.muted, fontFamily: font.regular }]}>
-                    nr. {option.fleet}
+                    nr. {option.fleet} · {distanceLabel(option.remainingM)}
                   </Text>
                 </View>
                 <Text style={[styles.rowEta, { color: active ? theme.ink : theme.muted, fontFamily: font.medium }]}>

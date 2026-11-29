@@ -69,6 +69,35 @@ export function slicePolyline(poly: Polyline, fromM: number, toM: number): LngLa
   return points;
 }
 
+export function projectOnto(
+  poly: Polyline,
+  target: LngLat,
+): { along: number; point: LngLat; distance: number } {
+  let bestDistance = Infinity;
+  let bestAlong = 0;
+  let best = poly.coords[0] ?? target;
+  for (let i = 1; i < poly.coords.length; i++) {
+    const a = poly.coords[i - 1];
+    const b = poly.coords[i];
+    const span = (poly.cum[i] ?? 0) - (poly.cum[i - 1] ?? 0);
+    const cos = Math.cos((a.lat * Math.PI) / 180);
+    const abx = (b.lon - a.lon) * cos;
+    const aby = b.lat - a.lat;
+    const apx = (target.lon - a.lon) * cos;
+    const apy = target.lat - a.lat;
+    const ab2 = abx * abx + aby * aby || 1e-12;
+    const t = Math.max(0, Math.min(1, (apx * abx + apy * aby) / ab2));
+    const point = { lon: a.lon + (b.lon - a.lon) * t, lat: a.lat + (b.lat - a.lat) * t };
+    const distance = haversine(point, target);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestAlong = (poly.cum[i - 1] ?? 0) + span * t;
+      best = point;
+    }
+  }
+  return { along: bestAlong, point: best, distance: bestDistance };
+}
+
 export function inBox(
   point: LngLat,
   box: { minLat: number; maxLat: number; minLon: number; maxLon: number },

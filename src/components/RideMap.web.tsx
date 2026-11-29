@@ -58,7 +58,7 @@ export function RideMap(props: RideMapProps) {
         zoomControl: false,
         attributionControl: false,
         zoomSnap: 0.1,
-      }).setView([46.771, 23.59], 13.4);
+      }).setView([46.746, 23.604], 14.2);
       map.getContainer().classList.toggle('vine-dark', propsRef.current.theme === 'dark');
       let tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
       const routeLine = L.polyline([], { color: GOLD.light, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
@@ -98,8 +98,14 @@ export function RideMap(props: RideMapProps) {
         userMark.setStyle({ color: gold });
         pickupMark.setStyle({ color: gold });
 
-        const selected = fleet.vehicles.find((vehicle) => vehicle.id === current.selectedId) ?? null;
-        const route = selected && current.pickup ? lineFor(selected, current.pickup) : [];
+        const markers = current.vehicles ?? fleet.vehicles;
+        const selected = markers.find((vehicle) => vehicle.id === current.selectedId) ?? null;
+        const route =
+          current.path != null
+            ? current.path
+            : selected && current.pickup && 'routeId' in selected
+              ? lineFor(selected as LiveVehicle, current.pickup)
+              : [];
         routeLine.setLatLngs(route.map((point) => [point.lat, point.lon]));
         walkLine.setLatLngs(
           current.user && current.pickup
@@ -120,7 +126,7 @@ export function RideMap(props: RideMapProps) {
         }
 
         const visible = new Set<string>();
-        for (const vehicle of fleet.vehicles) {
+        for (const vehicle of markers) {
           if (!current.showOthers && vehicle.id !== current.selectedId) continue;
           visible.add(vehicle.id);
           const icon = L.divIcon({

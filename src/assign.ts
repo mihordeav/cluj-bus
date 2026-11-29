@@ -59,14 +59,16 @@ export function assign(user: LngLat, vehicles: LiveVehicle[], stops: StopOnRoute
     });
   }
 
-  const bestByLine = new Map<string, RideOption>();
-  for (const option of approaches) {
-    const current = bestByLine.get(option.line);
-    if (!current || option.etaSeconds < current.etaSeconds) bestByLine.set(option.line, option);
-  }
-
-  const options = [...bestByLine.values()].sort((a, b) => a.etaSeconds - b.etaSeconds).slice(0, 3);
+  const options = approaches.sort((a, b) => a.etaSeconds - b.etaSeconds).slice(0, 4);
   return { pickup, walkM: nearestM, options };
+}
+
+export function distanceLabel(meters: number): string {
+  const m = Math.max(0, meters);
+  if (m < 950) return `la ${Math.max(10, Math.round(m / 10) * 10)} m`;
+  const km = m / 1000;
+  const text = (km < 10 ? km.toFixed(1) : Math.round(km).toFixed(0)).replace('.', ',');
+  return `la ${text} km`;
 }
 
 export function walkLabel(meters: number): string {
