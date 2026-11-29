@@ -1,8 +1,8 @@
-import { useFonts, Outfit_300Light, Outfit_400Regular, Outfit_500Medium, Outfit_600SemiBold } from '@expo-google-fonts/outfit';
+import { useFonts, Outfit_300Light, Outfit_400Regular, Outfit_500Medium } from '@expo-google-fonts/outfit';
 import { StatusBar } from 'expo-status-bar';
 import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { RideScreen } from './src/components/RideScreen';
-import { themes } from './src/theme';
+import { theme } from './src/theme';
 
 export default function App() {
   const { width, height } = useWindowDimensions();
@@ -10,10 +10,8 @@ export default function App() {
     Outfit_300Light,
     Outfit_400Regular,
     Outfit_500Medium,
-    Outfit_600SemiBold,
   });
   const framed = Platform.OS === 'web' && width > 560;
-  const theme = themes.dark;
 
   if (!fontsLoaded && !fontError) {
     return <View style={[styles.boot, { backgroundColor: theme.stage }]} />;
@@ -28,7 +26,7 @@ export default function App() {
             ? [
                 styles.phone,
                 {
-                  height: Math.min(844, height - 40),
+                  height: Math.min(844, height - 48),
                 },
               ]
             : styles.full
@@ -50,7 +48,7 @@ const styles = StyleSheet.create({
   full: { flex: 1, width: '100%' },
   phone: {
     width: 390,
-    borderRadius: 40,
+    borderRadius: 36,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.08)',

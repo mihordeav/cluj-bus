@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
+  ScrollView,
   StatusBar as NativeStatusBar,
   StyleSheet,
   Text,
@@ -11,7 +12,7 @@ import { assign, distanceLabel, etaParts, walkLabel } from '../assign';
 import { fleet, model, type StopOnRoute } from '../city';
 import { useLive } from '../live';
 import { RideMap } from './RideMap';
-import { font, themes, type Theme, type ThemeName } from '../theme';
+import { font, theme, type Theme } from '../theme';
 import { useUser } from '../useUser';
 
 type Phase = 'offer' | 'tracking' | 'arrived';
@@ -19,21 +20,19 @@ type Phase = 'offer' | 'tracking' | 'arrived';
 export function RideScreen() {
   const user = useUser();
   const live = useLive(user.point);
-  const [themeName, setThemeName] = useState<ThemeName>('dark');
   const [phase, setPhase] = useState<Phase>('offer');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
-  const [sheetH, setSheetH] = useState(320);
+  const [sheetH, setSheetH] = useState(0);
   const [tick, setTick] = useState(0);
   const trackedId = useRef<string | null>(null);
-  const theme = themes[themeName];
 
   useEffect(() => {
     let frame = 0;
     let last = 0;
     const loop = (now: number) => {
       fleet.tick(now);
-      if (now - last > 280) {
+      if (now - last > 240) {
         last = now;
         setTick(now);
       }
@@ -58,6 +57,7 @@ export function RideScreen() {
       routeId: 'live',
       line: '',
       along: 0,
+      routeLength: 0,
       point: { lon: stop.lon, lat: stop.lat },
     };
     return {
@@ -94,18 +94,22 @@ export function RideScreen() {
     setPhase(tracked.remainingM < 90 ? 'arrived' : 'tracking');
   }, [options, phase, selectedId]);
 
+  const top =
+    Platform.OS === 'ios' ? 54 : Platform.OS === 'android' ? (NativeStatusBar.currentHeight ?? 24) + 8 : 16;
+  const selectedOffer = options.find((option) => option.vehicleId === selectedId) ?? options[0] ?? null;
   const shown =
     phase === 'offer'
-      ? (options.find((option) => option.vehicleId === selectedId) ?? options[0] ?? null)
-      : (options.find((option) => option.vehicleId === trackedId.current) ?? null);
-
-  const top =
-    Platform.OS === 'ios' ? 58 : Platform.OS === 'android' ? (NativeStatusBar.currentHeight ?? 24) + 10 : 18;
+      ? selectedOffer
+      : (options.find((option) => option.vehicleId === trackedId.current) ?? selectedOffer);
+  const nextBus =
+    phase === 'offer'
+      ? options.find((option) => option.vehicleId !== shown?.vehicleId) ?? null
+      : null;
 
   return (
     <View style={[styles.root, { backgroundColor: theme.sheet }]}>
       <RideMap
-        theme={themeName}
+        theme="dark"
         user={user.point}
         pickup={phase === 'offer' || shown ? ride?.pickup ?? null : null}
         selectedId={shown?.vehicleId ?? null}
@@ -126,12 +130,11 @@ export function RideScreen() {
         path={live.status === 'live' ? [] : undefined}
       />
 
+      <View pointerEvents="none" style={styles.scrim} />
       <View style={[styles.chrome, { paddingTop: top }]} pointerEvents="box-none">
         <View style={styles.topRow}>
           <View>
-            <View style={[styles.wordChip, { backgroundColor: theme.sheet }]}>
-              <Text style={[styles.word, { color: theme.ink, fontFamily: font.light }]}>CLUJ BUS</Text>
-            </View>
+            <Text style={[styles.word, { color: theme.ink, fontFamily: font.regular }]}>CLUJ BUS</Text>
             {user.source !== 'idle' ? (
               <Text style={[styles.preview, { color: theme.muted, fontFamily: font.regular }]}>
                 {live.status === 'live' ? 'Live' : 'Simulare'}
@@ -141,24 +144,11 @@ export function RideScreen() {
           </View>
           <View style={styles.topActions}>
             <Pressable
-              onPress={() => setThemeName((current) => (current === 'light' ? 'dark' : 'light'))}
-              style={[styles.iconButton, { borderColor: theme.hair, backgroundColor: theme.sheet }]}
-              accessibilityLabel={themeName === 'light' ? 'Temă întunecată' : 'Temă luminoasă'}
-            >
-              <View
-                style={[
-                  styles.themeGlyph,
-                  themeName === 'light' ? styles.moon : styles.sun,
-                  { borderColor: theme.ink, backgroundColor: themeName === 'dark' ? theme.gold : 'transparent' },
-                ]}
-              />
-            </Pressable>
-            <Pressable
               onPress={() => {
                 user.share();
                 setFollow(true);
               }}
-              style={[styles.iconButton, { borderColor: theme.hair, backgroundColor: theme.sheet }]}
+              style={[styles.iconButton, { backgroundColor: theme.control }]}
               accessibilityLabel="Locația mea"
             >
               <View style={styles.cross}>
@@ -173,7 +163,7 @@ export function RideScreen() {
       <Text
         style={[
           styles.credit,
-          { bottom: sheetH + 10, color: theme.muted, fontFamily: font.regular },
+          { bottom: sheetH + 8, color: theme.muted, fontFamily: font.regular },
         ]}
         pointerEvents="none"
       >
@@ -186,21 +176,19 @@ export function RideScreen() {
           styles.sheet,
           {
             backgroundColor: theme.sheet,
-            shadowColor: '#000',
           },
         ]}
       >
-        <View style={[styles.grabber, { backgroundColor: theme.gold }]} />
+        <View style={[styles.grabber, { backgroundColor: theme.grabber }]} />
         <SheetBody
           theme={theme}
           pending={user.source === 'idle'}
-          inside={user.inside}
-          preview={live.status !== 'live'}
           stopName={ride?.pickup?.name ?? null}
           walk={ride ? walkLabel(ride.walkM) : ''}
           phase={phase}
           options={options}
           shown={shown}
+          nextBus={nextBus}
           onSelect={(id) => {
             setSelectedId(id);
             setFollow(true);
@@ -231,13 +219,12 @@ type Option = ReturnType<typeof assign>['options'][number];
 function SheetBody(props: {
   theme: Theme;
   pending: boolean;
-  inside: boolean;
-  preview: boolean;
   stopName: string | null;
   walk: string;
   phase: Phase;
   options: Option[];
   shown: Option | null;
+  nextBus: Option | null;
   onSelect: (id: string) => void;
   onSummon: () => void;
   onRelease: () => void;
@@ -254,24 +241,7 @@ function SheetBody(props: {
         </Text>
         <Pressable onPress={props.onShowCity} style={[styles.button, { backgroundColor: theme.button }]}>
           <Text style={[styles.buttonText, { color: theme.buttonText, fontFamily: font.medium }]}>
-            Share locația
-          </Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  if (!props.inside) {
-    return (
-      <View>
-        <Text style={[styles.eyebrow, { color: theme.muted, fontFamily: font.medium }]}>ÎN AFARA ZONEI</Text>
-        <Text style={[styles.title, { color: theme.ink, fontFamily: font.medium }]}>Cluj-Napoca</Text>
-        <Text style={[styles.sub, { color: theme.muted, fontFamily: font.regular }]}>
-          Autobuzul vine spre stația de lângă tine, în oraș.
-        </Text>
-        <Pressable onPress={props.onShowCity} style={[styles.button, { backgroundColor: theme.button }]}>
-          <Text style={[styles.buttonText, { color: theme.buttonText, fontFamily: font.medium }]}>
-            Vezi orașul
+            Locația mea
           </Text>
         </Pressable>
       </View>
@@ -282,23 +252,25 @@ function SheetBody(props: {
     return (
       <View>
         <Text style={[styles.eyebrow, { color: theme.muted, fontFamily: font.medium }]}>
-          {props.stopName?.toUpperCase() ?? 'CLUJ-NAPOCA'}
+          {props.stopName?.toUpperCase() ?? 'BUNĂ ZIUA'}
         </Text>
-        <Text style={[styles.title, { color: theme.ink, fontFamily: font.medium }]}>Niciun autobuz pe drum</Text>
+        <Text style={[styles.title, { color: theme.ink, fontFamily: font.light }]}>Niciun autobuz</Text>
         <Text style={[styles.sub, { color: theme.muted, fontFamily: font.regular }]}>
-          Când pornește unul spre stația ta, apare aici.
+          Când vine unul în direcția asta, apare aici.
         </Text>
       </View>
     );
   }
 
   const eta = etaParts(props.shown.etaSeconds);
-  const arrived = props.phase === 'arrived' || (props.phase === 'tracking' && eta.arrived);
+  const arrived = eta.arrived || props.phase === 'arrived';
+  const eyebrow = props.phase === 'offer' ? `SPRE ${props.shown.headsign}`.toUpperCase() : arrived ? 'A AJUNS' : 'SE APROPIE';
+  const secondMatches = props.nextBus?.headsign === props.shown.headsign;
 
   return (
     <View>
       <Text style={[styles.eyebrow, { color: theme.muted, fontFamily: font.medium }]}>
-        {arrived ? 'A AJUNS' : props.phase === 'tracking' ? 'SE APROPIE' : 'CEA MAI APROPIATĂ'}
+        {eyebrow}
       </Text>
 
       {props.phase === 'offer' ? (
@@ -318,20 +290,21 @@ function SheetBody(props: {
             style={[
               styles.eta,
               eta.value === 'acum' && styles.etaWord,
-              { color: theme.ink, fontFamily: font.light },
+              arrived && styles.etaWord,
+              { color: theme.ink, fontFamily: font.light, fontVariant: ['tabular-nums'] },
             ]}
             allowFontScaling={false}
           >
-            {eta.value}
+            {arrived && props.phase !== 'offer' ? props.shown.line : eta.value}
           </Text>
-          {eta.unit ? (
+          {!arrived && eta.unit ? (
             <Text style={[styles.unit, { color: theme.muted, fontFamily: font.regular }]}>{eta.unit}</Text>
           ) : null}
         </View>
       )}
 
       {props.phase === 'offer' ? (
-        <View style={styles.list}>
+        <ScrollView style={styles.list} contentContainerStyle={styles.listContent} nestedScrollEnabled>
           {props.options.map((option) => {
             const active = option.vehicleId === props.shown?.vehicleId;
             const rowEta = etaParts(option.etaSeconds);
@@ -344,10 +317,17 @@ function SheetBody(props: {
                 <View
                   style={[
                     styles.radio,
-                    { borderColor: active ? theme.gold : theme.hair, backgroundColor: active ? theme.gold : 'transparent' },
+                    { borderColor: active ? theme.ink : '#3A3A3A', backgroundColor: active ? theme.ink : 'transparent' },
                   ]}
                 />
-                <Text style={[styles.line, { color: theme.ink, fontFamily: font.semibold }]}>{option.line}</Text>
+                <Text
+                  style={[
+                    styles.line,
+                    { color: theme.ink, fontFamily: font.medium, fontVariant: ['tabular-nums'] },
+                  ]}
+                >
+                  {option.line}
+                </Text>
                 <View style={styles.rowCopy}>
                   <Text style={[styles.headsign, { color: theme.ink, fontFamily: font.regular }]}>
                     spre {option.headsign}
@@ -356,18 +336,28 @@ function SheetBody(props: {
                     nr. {option.fleet} · {distanceLabel(option.remainingM)}
                   </Text>
                 </View>
-                <Text style={[styles.rowEta, { color: active ? theme.ink : theme.muted, fontFamily: font.medium }]}>
+                <Text
+                  style={[
+                    styles.rowEta,
+                    { color: active ? theme.ink : theme.muted, fontFamily: font.regular, fontVariant: ['tabular-nums'] },
+                  ]}
+                >
                   {rowEta.arrived ? 'acum' : `${rowEta.value} min`}
                 </Text>
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
       ) : (
         <View style={styles.identity}>
-          {arrived ? null : (
-            <Text style={[styles.lineLarge, { color: theme.ink, fontFamily: font.semibold }]}>{props.shown.line}</Text>
-          )}
+          <Text
+            style={[
+              styles.lineLarge,
+              { color: theme.ink, fontFamily: font.medium, fontVariant: ['tabular-nums'] },
+            ]}
+          >
+            {props.shown.line}
+          </Text>
           <View style={styles.rowCopy}>
             <Text style={[styles.headsign, { color: theme.ink, fontFamily: font.regular }]}>
               {arrived ? 'la stație' : `spre ${props.shown.headsign}`}
@@ -377,11 +367,25 @@ function SheetBody(props: {
               {arrived ? ` · spre ${props.shown.headsign}` : ''}
             </Text>
           </View>
-          <View style={[styles.plate, { borderColor: theme.hair, backgroundColor: theme.plate }]}>
-            <Text style={[styles.plateText, { color: theme.ink, fontFamily: font.medium }]}>{props.shown.fleet}</Text>
-          </View>
         </View>
       )}
+
+      {props.phase === 'offer' ? (
+        <Text style={[styles.foot, { color: theme.ink, fontFamily: font.regular }]}>
+          {props.stopName} · {props.walk}
+        </Text>
+      ) : null}
+
+      {props.phase === 'offer' && props.nextBus ? (
+        <Pressable onPress={() => props.onSelect(props.nextBus!.vehicleId)} style={styles.quietRow}>
+          <Text style={[styles.quietRowLabel, { color: theme.muted, fontFamily: font.regular }]}>
+            {props.nextBus.line}
+            {!secondMatches ? ` · ${props.nextBus.headsign}` : ''}
+            {' · '}
+            {Math.max(1, Math.round(props.nextBus.etaSeconds / 60))} min
+          </Text>
+        </Pressable>
+      ) : null}
 
       {props.phase !== 'offer' ? (
         <Text style={[styles.foot, { color: theme.muted, fontFamily: font.regular }]}>
@@ -414,55 +418,52 @@ function SheetBody(props: {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  scrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 96,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+  },
   chrome: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  wordChip: {
-    paddingHorizontal: 2,
-    paddingVertical: 2,
-  },
   word: {
-    fontSize: 13,
-    letterSpacing: 3.2,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 2.6,
   },
   preview: {
     marginTop: 2,
     fontSize: 12,
-    letterSpacing: 0.2,
+    lineHeight: 16,
   },
   topActions: { flexDirection: 'row', gap: 8 },
   iconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 1,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  themeGlyph: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    borderWidth: 1.5,
-  },
-  moon: {},
-  sun: {},
-  cross: { width: 14, height: 14, alignItems: 'center', justifyContent: 'center' },
-  crossH: { position: 'absolute', width: 14, height: 1.5 },
-  crossV: { position: 'absolute', width: 1.5, height: 14 },
+  cross: { width: 12, height: 12, alignItems: 'center', justifyContent: 'center' },
+  crossH: { position: 'absolute', width: 12, height: 1.25 },
+  crossV: { position: 'absolute', width: 1.25, height: 12 },
   credit: {
     position: 'absolute',
-    left: 14,
-    fontSize: 9,
+    left: 16,
+    fontSize: 10,
+    lineHeight: 12,
     letterSpacing: 0.2,
   },
   sheet: {
@@ -470,98 +471,102 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    paddingHorizontal: 28,
-    paddingTop: 14,
-    paddingBottom: 28,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 24,
+    paddingTop: 10,
+    paddingBottom: 24,
+    maxHeight: '58%',
   },
   grabber: {
     alignSelf: 'center',
-    width: 28,
-    height: 2,
-    borderRadius: 1,
-    marginBottom: 22,
+    width: 32,
+    height: 3,
+    borderRadius: 1.5,
+    marginBottom: 20,
   },
   eyebrow: {
-    fontSize: 10,
-    letterSpacing: 2.6,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 2.4,
   },
   title: {
-    marginTop: 12,
-    fontSize: 32,
-    letterSpacing: -0.8,
+    marginTop: 8,
+    fontSize: 26,
+    lineHeight: 30,
+    letterSpacing: -0.4,
   },
   sub: {
-    marginTop: 4,
+    marginTop: 2,
     fontSize: 15,
+    lineHeight: 20,
   },
   etaRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    marginTop: 18,
+    marginTop: 16,
   },
   eta: {
-    fontSize: 92,
-    lineHeight: 96,
+    fontSize: 84,
+    lineHeight: 84,
     letterSpacing: -3,
   },
   etaWord: {
-    fontSize: 64,
-    lineHeight: 72,
+    fontSize: 56,
+    lineHeight: 60,
     letterSpacing: -1.5,
   },
   unit: {
     marginLeft: 8,
-    marginBottom: 16,
-    fontSize: 18,
+    marginBottom: 12,
+    fontSize: 15,
+    lineHeight: 20,
   },
-  list: { marginTop: 22 },
+  list: { marginTop: 24, maxHeight: 180 },
+  listContent: { paddingBottom: 4 },
   row: {
-    minHeight: 58,
+    minHeight: 64,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
   },
   radio: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     borderWidth: 1,
   },
-  line: { fontSize: 20, width: 36 },
-  lineLarge: { fontSize: 28, width: 48 },
+  line: { fontSize: 17, lineHeight: 22, width: 36 },
+  lineLarge: { fontSize: 22, lineHeight: 28, width: 36 },
   rowCopy: { flex: 1 },
-  headsign: { fontSize: 15 },
-  fleet: { marginTop: 1, fontSize: 13 },
-  rowEta: { fontSize: 15 },
+  headsign: { fontSize: 15, lineHeight: 20 },
+  fleet: { marginTop: 1, fontSize: 13, lineHeight: 16 },
+  rowEta: { fontSize: 15, lineHeight: 20 },
   identity: {
-    marginTop: 4,
+    marginTop: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
-  plate: {
-    borderWidth: 1,
-    borderRadius: 7,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+  foot: { marginTop: 16, fontSize: 14, lineHeight: 20 },
+  quietRow: {
+    marginTop: 8,
+    paddingVertical: 12,
   },
-  plateText: { fontSize: 13, letterSpacing: 1 },
-  foot: { marginTop: 14, fontSize: 14 },
+  quietRowLabel: { fontSize: 15, lineHeight: 20 },
   button: {
-    marginTop: 18,
-    height: 54,
-    borderRadius: 27,
+    marginTop: 20,
+    height: 52,
+    borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  buttonText: { fontSize: 16, letterSpacing: 0.2 },
+  buttonText: { fontSize: 15, lineHeight: 20, letterSpacing: 0.2 },
   textButton: {
-    marginTop: 16,
+    marginTop: 8,
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: 12,
   },
-  textButtonLabel: { fontSize: 15 },
+  textButtonLabel: { fontSize: 15, lineHeight: 20 },
 });

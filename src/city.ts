@@ -7,6 +7,7 @@ export type StopOnRoute = {
   routeId: string;
   line: string;
   along: number;
+  routeLength: number;
   point: LngLat;
 };
 
@@ -128,6 +129,7 @@ function buildModel(): CityModel {
         routeId: route.id,
         line: route.line,
         along,
+        routeLength: poly.length,
         point: snapped.point,
       });
     });

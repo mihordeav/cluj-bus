@@ -1,5 +1,4 @@
-import type { RefObject } from 'react';
-import type { LiveVehicle, StopOnRoute } from '../city';
+import type { StopOnRoute } from '../city';
 import type { LngLat } from '../geo';
 import type { ThemeName } from '../theme';
 
@@ -8,6 +7,7 @@ export type MapBus = {
   line: string;
   point: LngLat;
   bearing: number;
+  selected?: boolean;
 };
 
 export type RideMapProps = {
@@ -22,5 +22,3 @@ export type RideMapProps = {
   vehicles?: MapBus[];
   path?: LngLat[] | null;
 };
-
-export type FleetRef = RefObject<LiveVehicle[]>;

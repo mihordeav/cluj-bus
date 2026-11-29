@@ -1,33 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE, type MapStyleElement } from 'react-native-maps';
 import { fleet, model, type LiveVehicle, type StopOnRoute } from '../city';
 import { slicePolyline, type LngLat } from '../geo';
-import type { ThemeName } from '../theme';
+import { theme } from '../theme';
 import type { RideMapProps } from './rideMapTypes';
 
-const GOLD: Record<ThemeName, string> = {
-  light: '#C4A36A',
-  dark: '#D4B483',
-};
-
-const lightStyle: MapStyleElement[] = [
-  { elementType: 'geometry', stylers: [{ color: '#f3f1ec' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#8a8a8a' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#f3f1ec' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'poi', stylers: [{ visibility: 'off' }] },
-  { featureType: 'transit', stylers: [{ visibility: 'off' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#d5dde2' }] },
-];
-
 const darkStyle: MapStyleElement[] = [
-  { elementType: 'geometry', stylers: [{ color: '#1c1c1c' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#8a8a8a' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#2a2a2a' }] },
+  { elementType: 'geometry', stylers: [{ color: '#070707' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#6A6A6A' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#070707' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#161616' }] },
+  { featureType: 'road.arterial', elementType: 'geometry', stylers: [{ color: '#1C1C1C' }] },
   { featureType: 'poi', stylers: [{ visibility: 'off' }] },
   { featureType: 'transit', stylers: [{ visibility: 'off' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0e1418' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#050505' }] },
 ];
 
 function lineFor(vehicle: LiveVehicle, stop: StopOnRoute): LngLat[] {
@@ -41,19 +28,21 @@ export function RideMap(props: RideMapProps) {
   const propsRef = useRef(props);
   propsRef.current = props;
   const [frame, setFrame] = useState(0);
-  const lastCamera = useRef(0);
+  const lastReason = useRef('');
 
   useEffect(() => {
-    const timer = setInterval(() => setFrame((value) => value + 1), 160);
-    return () => clearInterval(timer);
+    let raf = 0;
+    const loop = () => {
+      setFrame((value) => value + 1);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
   }, []);
 
   useEffect(() => {
     const current = propsRef.current;
     if (!current.follow) return;
-    const now = Date.now();
-    if (now - lastCamera.current < 1200) return;
-    lastCamera.current = now;
     const markers = current.vehicles ?? fleet.vehicles;
     const selected = markers.find((vehicle) => vehicle.id === current.selectedId) ?? null;
     const points: LngLat[] = [];
@@ -71,17 +60,20 @@ export function RideMap(props: RideMapProps) {
       minLat = Math.min(minLat, point.lat);
       maxLat = Math.max(maxLat, point.lat);
     }
-    const latSpan = Math.max(0.01, maxLat - minLat);
-    const lonSpan = Math.max(0.01, maxLon - minLon);
+    const latSpan = Math.max(0.006, maxLat - minLat);
+    const lonSpan = Math.max(0.006, maxLon - minLon);
     const extra = (current.bottomInset / 700) * latSpan;
+    const reason = `${current.selectedId ?? 'none'}:${points.length}:${Math.round(minLat * 10000)}:${Math.round(maxLat * 10000)}:${Math.round(minLon * 10000)}:${Math.round(maxLon * 10000)}`;
+    if (reason === lastReason.current) return;
+    lastReason.current = reason;
     mapRef.current.animateToRegion(
       {
         latitude: (minLat + maxLat) / 2 - extra * 0.25,
         longitude: (minLon + maxLon) / 2,
-        latitudeDelta: latSpan * 1.8 + extra,
-        longitudeDelta: lonSpan * 1.8,
+        latitudeDelta: Math.min(0.18, latSpan * 1.6 + extra),
+        longitudeDelta: Math.min(0.18, lonSpan * 1.6),
       },
-      700,
+      600,
     );
   }, [frame, props.follow, props.selectedId, props.bottomInset]);
 
@@ -90,14 +82,13 @@ export function RideMap(props: RideMapProps) {
   const route =
     props.path != null ? props.path : selected && props.pickup && 'routeId' in selected ? lineFor(selected as LiveVehicle, props.pickup) : [];
   const buses = markers.filter((vehicle) => props.showOthers || vehicle.id === props.selectedId);
-  const gold = GOLD[props.theme];
 
   return (
     <MapView
       ref={mapRef}
       style={styles.map}
       provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
-      customMapStyle={props.theme === 'dark' ? darkStyle : lightStyle}
+      customMapStyle={darkStyle}
       initialRegion={{
         latitude: 46.746,
         longitude: 23.604,
@@ -114,8 +105,8 @@ export function RideMap(props: RideMapProps) {
       {route.length > 1 ? (
         <Polyline
           coordinates={route.map((point) => ({ latitude: point.lat, longitude: point.lon }))}
-          strokeColor={gold}
-          strokeWidth={4}
+          strokeColor={theme.ink}
+          strokeWidth={3}
         />
       ) : null}
       {props.user && props.pickup ? (
@@ -124,14 +115,17 @@ export function RideMap(props: RideMapProps) {
             { latitude: props.user.lat, longitude: props.user.lon },
             { latitude: props.pickup.point.lat, longitude: props.pickup.point.lon },
           ]}
-          strokeColor="#9A9A9A"
-          strokeWidth={2}
-          lineDashPattern={[4, 8]}
+          strokeColor={theme.walk}
+          strokeWidth={1.5}
+          lineDashPattern={[1, 8]}
         />
       ) : null}
       {props.user ? (
         <Marker coordinate={{ latitude: props.user.lat, longitude: props.user.lon }} anchor={{ x: 0.5, y: 0.5 }}>
-          <View style={[styles.user, { borderColor: gold }]} />
+          <View style={styles.userWrap}>
+            <View style={styles.userRing} />
+            <View style={styles.user} />
+          </View>
         </Marker>
       ) : null}
       {props.pickup ? (
@@ -139,7 +133,7 @@ export function RideMap(props: RideMapProps) {
           coordinate={{ latitude: props.pickup.point.lat, longitude: props.pickup.point.lon }}
           anchor={{ x: 0.5, y: 0.5 }}
         >
-          <View style={[styles.pickup, { borderColor: gold }]} />
+          <View style={styles.pickup} />
         </Marker>
       ) : null}
       {buses.map((vehicle) => (
@@ -148,10 +142,9 @@ export function RideMap(props: RideMapProps) {
           coordinate={{ latitude: vehicle.point.lat, longitude: vehicle.point.lon }}
           anchor={{ x: 0.5, y: 0.5 }}
           flat
-          rotation={vehicle.bearing}
         >
           <View style={[styles.bus, vehicle.id === props.selectedId ? styles.busOn : styles.busOff]}>
-            <View style={styles.glass} />
+            <Text style={styles.busLabel}>{vehicle.line}</Text>
           </View>
         </Marker>
       ))}
@@ -160,35 +153,46 @@ export function RideMap(props: RideMapProps) {
 }
 
 const styles = StyleSheet.create({
-  map: { flex: 1 },
+  map: { flex: 1, backgroundColor: '#070707' },
+  userWrap: {
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  userRing: {
+    position: 'absolute',
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(244,244,244,0.45)',
+  },
   user: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 3,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#F4F4F4',
   },
   pickup: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 2,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    borderColor: '#F4F4F4',
+    backgroundColor: 'transparent',
   },
   bus: {
-    width: 18,
-    height: 30,
-    borderRadius: 7,
-    backgroundColor: '#FFFFFF',
     alignItems: 'center',
-    paddingTop: 3,
+    justifyContent: 'center',
   },
-  busOn: { borderWidth: 1, borderColor: 'rgba(0,0,0,0.25)' },
-  busOff: { opacity: 0.55, borderWidth: 1, borderColor: 'rgba(0,0,0,0.15)' },
-  glass: {
-    width: 10,
-    height: 5,
-    borderRadius: 2,
-    backgroundColor: '#171717',
+  busOn: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#F4F4F4' },
+  busOff: { width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(244,244,244,0.55)' },
+  busLabel: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: 'Outfit_500Medium',
+    color: '#0A0A0A',
+    fontVariant: ['tabular-nums'],
   },
 });
