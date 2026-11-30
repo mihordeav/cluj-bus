@@ -4,17 +4,42 @@ import 'leaflet/dist/leaflet.css';
 import { fleet, model, type LiveVehicle, type StopOnRoute } from '../city';
 import { slicePolyline, type LngLat } from '../geo';
 import type { RideMapProps } from './rideMapTypes';
-import type { ThemeName } from '../theme';
+import { theme } from '../theme';
 
-const GOLD: Record<ThemeName, string> = {
-  light: '#171717',
-  dark: '#F5F5F5',
-};
+const HIT = 56;
+const DISC = 16;
+const ZOOM_CLOSE = 16.4;
+const ZOOM_ALONE = 15.6;
+const SETTLE_MS = 800;
+const PAD_X = 48;
+const PAD_TOP = 64;
+const PAD_BOTTOM = 24;
 
 function lineFor(vehicle: LiveVehicle, stop: StopOnRoute): LngLat[] {
   const poly = model.polylines[vehicle.routeId];
   if (!poly || stop.routeId !== vehicle.routeId) return [vehicle.point, stop.point];
   return slicePolyline(poly, vehicle.along, stop.along);
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function busHtml(line: string, selected: boolean) {
+  const label = escapeHtml((line || '?').slice(0, 3));
+  return `<div class="vine-bus ${selected ? 'on' : ''}"><span class="vine-bus-line">${label}</span></div>`;
+}
+
+function stopHtml(active: boolean, label: string | null) {
+  const name = label
+    ? `<div class="vine-curb-name">${escapeHtml(label)}</div>`
+    : '';
+  return `<div class="vine-curb ${active ? 'on' : ''}">${name}<div class="vine-curb-hit"><div class="vine-curb-disc"></div></div></div>`;
 }
 
 export function RideMap(props: RideMapProps) {
@@ -31,23 +56,68 @@ export function RideMap(props: RideMapProps) {
 
     const styleTag = document.createElement('style');
     styleTag.textContent = `
-      .leaflet-container { height: 100%; width: 100%; background: #efece6; font-family: Outfit, sans-serif; }
-      .leaflet-tile-pane { filter: grayscale(1) contrast(0.88) brightness(1.18); }
-      .vine-dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) saturate(0.12) brightness(0.78) contrast(0.95); }
+      .leaflet-container {
+        height: 100%; width: 100%; background: ${theme.mapGround}; font-family: Outfit, sans-serif;
+        touch-action: none; -ms-touch-action: none;
+      }
+      .leaflet-tile-pane { filter: invert(1) hue-rotate(185deg) saturate(0.28) brightness(0.62) contrast(1.18); }
       .leaflet-control-attribution { display: none; }
-      .vine-pin {
-        width: 28px; height: 28px; border-radius: 14px; background: #fff; color: #171717;
-        box-shadow: 0 6px 16px rgba(0,0,0,.16); border: 2px solid #fff;
+      .vine-bus {
+        min-width: 28px; height: 28px; padding: 0 7px;
         display: flex; align-items: center; justify-content: center;
-        font-size: 12px; font-weight: 600; box-sizing: border-box;
+        cursor: pointer; pointer-events: auto;
+        background: ${theme.ink};
+        color: #0A0A0A;
+        border-radius: 9px;
+        box-shadow: 0 1px 4px rgba(0,0,0,0.55);
+        border: 1.5px solid rgba(10,10,10,0.18);
+        box-sizing: border-box;
       }
-      .vine-pin.on { width: 34px; height: 34px; border-radius: 17px; border-color: #F5F5F5; }
-      .vine-tip {
-        background: transparent; border: 0; box-shadow: none; color: #3a3a3a;
-        font-size: 12px; font-weight: 500; padding: 0;
+      .vine-bus.on {
+        min-width: 34px; height: 34px; padding: 0 8px;
+        border-radius: 11px;
+        border-width: 2px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.65);
       }
-      .vine-dark .vine-tip { color: #f4f4f4; }
-      .vine-tip::before { display: none; }
+      .vine-bus-line {
+        font-family: Outfit, sans-serif;
+        font-size: 13px; line-height: 1; font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.02em;
+        color: #0A0A0A;
+        white-space: nowrap;
+      }
+      .vine-bus.on .vine-bus-line { font-size: 15px; }
+      .vine-curb {
+        width: ${HIT}px; height: ${HIT + 20}px;
+        display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+        pointer-events: auto; cursor: pointer;
+      }
+      .vine-curb-name {
+        margin-bottom: 6px;
+        color: ${theme.ink};
+        font-size: 13px; line-height: 16px; font-weight: 400;
+        white-space: nowrap; max-width: 140px;
+        overflow: hidden; text-overflow: ellipsis;
+        text-shadow: 0 1px 2px rgba(0,0,0,0.65);
+      }
+      .vine-curb-hit {
+        width: ${HIT}px; height: ${HIT}px;
+        display: flex; align-items: center; justify-content: center;
+      }
+      .vine-curb-disc {
+        width: ${DISC}px; height: ${DISC}px; border-radius: ${DISC / 2}px;
+        background: rgba(244,244,244,0.55);
+      }
+      .vine-curb.on .vine-curb-disc { background: ${theme.ink}; }
+      .vine-eta {
+        background: ${theme.bubble}; color: ${theme.bubbleInk};
+        border-radius: 999px; padding: 5px 10px;
+        font-size: 12px; line-height: 14px; font-weight: 500;
+        letter-spacing: 0.1px; white-space: nowrap;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.45);
+        border: 1px solid rgba(255,255,255,0.08);
+      }
     `;
     document.head.appendChild(styleTag);
 
@@ -58,49 +128,113 @@ export function RideMap(props: RideMapProps) {
         zoomControl: false,
         attributionControl: false,
         zoomSnap: 0.1,
-      }).setView([46.771, 23.59], 13.4);
-      map.getContainer().classList.toggle('vine-dark', propsRef.current.theme === 'dark');
-      let tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
-      const routeLine = L.polyline([], { color: GOLD.light, weight: 4, opacity: 0.95, lineCap: 'round' }).addTo(map);
-      const walkLine = L.polyline([], { color: '#9a9a9a', weight: 2, opacity: 0.75, dashArray: '1 8' }).addTo(map);
+        scrollWheelZoom: true,
+        touchZoom: true,
+        doubleClickZoom: true,
+        boxZoom: false,
+        dragging: true,
+      }).setView([46.746, 23.604], ZOOM_ALONE);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+      const routeDimLayer = L.layerGroup().addTo(map);
+      const routeHot = L.polyline([], {
+        color: theme.ink,
+        weight: 3.5,
+        opacity: 1,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(map);
+      const walkLine = L.polyline([], { color: theme.walk, weight: 1.5, opacity: 1, dashArray: '1 8' }).addTo(map);
       const userMark = L.circleMarker([46.77, 23.59], {
-        radius: 7,
-        color: GOLD.light,
-        weight: 3,
-        fillColor: '#ffffff',
+        radius: 4,
+        color: theme.ink,
+        weight: 0,
+        fillColor: theme.ink,
         fillOpacity: 1,
+        interactive: false,
       }).addTo(map);
-      const pickupMark = L.circleMarker([46.77, 23.59], {
-        radius: 6,
-        color: GOLD.light,
-        weight: 2,
-        fillColor: '#ffffff',
-        fillOpacity: 1,
+      const userRing = L.circleMarker([46.77, 23.59], {
+        radius: 11,
+        color: 'rgba(244,244,244,0.45)',
+        weight: 1,
+        fillOpacity: 0,
+        interactive: false,
       }).addTo(map);
-      const tip = L.tooltip({ permanent: true, direction: 'top', offset: [0, -10], className: 'vine-tip' });
-      pickupMark.bindTooltip(tip);
       map.on('dragstart', () => propsRef.current.onGesture());
+      map.on('zoomstart', () => propsRef.current.onGesture());
 
       const busMarks = new Map<string, import('leaflet').Marker>();
-      let lastCamera = 0;
-      let wasFollow = false;
-      let lastTheme = propsRef.current.theme;
+      const stopMarks = new Map<string, import('leaflet').Marker>();
+      let etaMark: import('leaflet').Marker | null = null;
+      let settledToken = -1;
 
-      const draw = (now: number) => {
+      const settle = () => {
+        if (!map) return;
+        const current = propsRef.current;
+        if (!current.follow || current.settleToken == null) return;
+        if (settledToken === current.settleToken) return;
+        settledToken = current.settleToken;
+        const stops = current.stops ?? [];
+        const points: LngLat[] = [];
+        if (current.user) points.push(current.user);
+        for (const stop of stops) points.push(stop.point);
+        if (current.pickup && !stops.some((stop) => stop.id === current.chosenStopId)) {
+          points.push(current.pickup.point);
+        }
+        const padBottom = Math.max(PAD_BOTTOM, current.bottomInset + PAD_BOTTOM);
+        if (points.length === 0) return;
+        if (points.length === 1 || stops.length === 0) {
+          const point = current.user ?? points[0];
+          map.flyTo([point.lat, point.lon], ZOOM_ALONE, { duration: SETTLE_MS / 1000, easeLinearity: 1 });
+          return;
+        }
+        const bounds = L.latLngBounds(points.map((point) => [point.lat, point.lon] as [number, number]));
+        map.fitBounds(bounds, {
+          paddingTopLeft: [PAD_X, PAD_TOP],
+          paddingBottomRight: [PAD_X, padBottom],
+          maxZoom: ZOOM_CLOSE,
+          animate: true,
+          duration: SETTLE_MS / 1000,
+          easeLinearity: 1,
+        });
+      };
+
+      const draw = () => {
         if (!alive || !map) return;
         const current = propsRef.current;
-        const gold = GOLD[current.theme];
-        if (current.theme !== lastTheme) {
-          map.getContainer().classList.toggle('vine-dark', current.theme === 'dark');
-          lastTheme = current.theme;
-        }
-        routeLine.setStyle({ color: gold });
-        userMark.setStyle({ color: gold });
-        pickupMark.setStyle({ color: gold });
+        const focus = current.focus ?? { kind: 'none' as const };
+        const markers = current.vehicles ?? fleet.vehicles;
+        const selected = markers.find((vehicle) => vehicle.id === current.selectedId) ?? null;
+        const allowed =
+          focus.kind === 'line'
+            ? new Set([focus.line])
+            : focus.kind === 'stop'
+              ? new Set(focus.lines)
+              : null;
 
-        const selected = fleet.vehicles.find((vehicle) => vehicle.id === current.selectedId) ?? null;
-        const route = selected && current.pickup ? lineFor(selected, current.pickup) : [];
-        routeLine.setLatLngs(route.map((point) => [point.lat, point.lon]));
+        const filtered = markers.filter((vehicle) => {
+          if (allowed && !allowed.has(vehicle.line)) return false;
+          if (!current.showOthers && vehicle.id !== current.selectedId) return false;
+          return true;
+        });
+
+        const hotPath =
+          current.path != null
+            ? current.path
+            : selected && current.pickup && 'routeId' in selected
+              ? lineFor(selected as LiveVehicle, current.pickup)
+              : [];
+        const dimPaths = current.routePaths?.length ? current.routePaths : [];
+
+        routeDimLayer.clearLayers();
+        for (const path of dimPaths) {
+          if (path.length < 2) continue;
+          L.polyline(
+            path.map((point) => [point.lat, point.lon] as [number, number]),
+            { color: theme.routeDim, weight: 2.5, opacity: 1, lineCap: 'round' },
+          ).addTo(routeDimLayer);
+        }
+        routeHot.setLatLngs(hotPath.map((point) => [point.lat, point.lon] as [number, number]));
+
         walkLine.setLatLngs(
           current.user && current.pickup
             ? [
@@ -110,33 +244,66 @@ export function RideMap(props: RideMapProps) {
             : [],
         );
 
-        if (current.user) userMark.setLatLng([current.user.lat, current.user.lon]);
-        if (current.pickup) {
-          pickupMark.setLatLng([current.pickup.point.lat, current.pickup.point.lon]);
-          tip.setContent(current.pickup.name);
-          if (!map.hasLayer(pickupMark)) pickupMark.addTo(map);
-        } else if (map.hasLayer(pickupMark)) {
-          pickupMark.remove();
+        if (current.user) {
+          userMark.setLatLng([current.user.lat, current.user.lon]);
+          userRing.setLatLng([current.user.lat, current.user.lon]);
+        }
+
+        const stops = current.stops ?? [];
+        const visibleStops = new Set<string>();
+        for (const stop of stops) {
+          visibleStops.add(stop.id);
+          const active = current.chosenStopId === stop.id;
+          const icon = L.divIcon({
+            className: '',
+            html: stopHtml(active, active ? stop.name : null),
+            iconSize: [HIT, HIT + 20],
+            iconAnchor: [HIT / 2, HIT + 10],
+          });
+          let mark = stopMarks.get(stop.id);
+          if (!mark) {
+            mark = L.marker([stop.point.lat, stop.point.lon], { icon, zIndexOffset: 300 }).addTo(map);
+            mark.on('click', () => {
+              const next = propsRef.current.stops?.find((item) => item.id === stop.id);
+              if (next) propsRef.current.onSelectStop?.(next);
+            });
+            stopMarks.set(stop.id, mark);
+          } else {
+            mark.setLatLng([stop.point.lat, stop.point.lon]);
+            mark.setIcon(icon);
+            mark.setZIndexOffset(active ? 450 : 300);
+          }
+        }
+        for (const [id, mark] of stopMarks) {
+          if (!visibleStops.has(id)) {
+            mark.remove();
+            stopMarks.delete(id);
+          }
         }
 
         const visible = new Set<string>();
-        for (const vehicle of fleet.vehicles) {
-          if (!current.showOthers && vehicle.id !== current.selectedId) continue;
+        for (const vehicle of filtered) {
           visible.add(vehicle.id);
+          const selectedBus = vehicle.id === current.selectedId;
+          const size = selectedBus ? 34 : 28;
           const icon = L.divIcon({
             className: '',
-            html: `<div class="vine-pin ${vehicle.id === current.selectedId ? 'on' : ''}">${vehicle.line}</div>`,
-            iconSize: [34, 34],
-            iconAnchor: [17, 17],
+            html: busHtml(vehicle.line, selectedBus),
+            iconSize: [size + 8, size],
+            iconAnchor: [(size + 8) / 2, size / 2],
           });
           let mark = busMarks.get(vehicle.id);
           if (!mark) {
             mark = L.marker([vehicle.point.lat, vehicle.point.lon], { icon, zIndexOffset: 500 }).addTo(map);
+            mark.on('click', () => {
+              const next = (propsRef.current.vehicles ?? fleet.vehicles).find((item) => item.id === vehicle.id);
+              if (next) propsRef.current.onSelectLine?.(next.line);
+            });
             busMarks.set(vehicle.id, mark);
           } else {
             mark.setLatLng([vehicle.point.lat, vehicle.point.lon]);
             mark.setIcon(icon);
-            mark.setZIndexOffset(vehicle.id === current.selectedId ? 900 : 200);
+            mark.setZIndexOffset(selectedBus ? 900 : 200);
           }
         }
         for (const [id, mark] of busMarks) {
@@ -146,29 +313,29 @@ export function RideMap(props: RideMapProps) {
           }
         }
 
-        if (current.follow && !wasFollow) lastCamera = 0;
-        wasFollow = current.follow;
-        if (current.follow && now - lastCamera > 1400) {
-          lastCamera = now;
-          const points: LngLat[] = [];
-          if (current.user) points.push(current.user);
-          if (current.pickup) points.push(current.pickup.point);
-          if (selected) points.push(selected.point);
-          if (points.length === 1) {
-            map.flyTo([points[0].lat, points[0].lon], 15.3, { duration: 0.7 });
-          } else if (points.length > 1) {
-            map.fitBounds(
-              L.latLngBounds(points.map((point) => [point.lat, point.lon])),
-              {
-                paddingTopLeft: [48, 96],
-                paddingBottomRight: [48, Math.max(48, current.bottomInset + 28)],
-                maxZoom: 16,
-                animate: true,
-                duration: 0.8,
-              },
-            );
+        if (selected && current.etaBubble) {
+          const icon = L.divIcon({
+            className: '',
+            html: `<div class="vine-eta">${escapeHtml(current.etaBubble)}</div>`,
+            iconSize: [64, 26],
+            iconAnchor: [32, 42],
+          });
+          if (!etaMark) {
+            etaMark = L.marker([selected.point.lat, selected.point.lon], {
+              icon,
+              interactive: false,
+              zIndexOffset: 1200,
+            }).addTo(map);
+          } else {
+            etaMark.setLatLng([selected.point.lat, selected.point.lon]);
+            etaMark.setIcon(icon);
+            if (!map.hasLayer(etaMark)) etaMark.addTo(map);
           }
+        } else if (etaMark && map.hasLayer(etaMark)) {
+          etaMark.remove();
         }
+
+        settle();
         frame = requestAnimationFrame(draw);
       };
 
@@ -188,5 +355,5 @@ export function RideMap(props: RideMapProps) {
 }
 
 const styles = StyleSheet.create({
-  map: { flex: 1, backgroundColor: '#efece6' },
+  map: { flex: 1, backgroundColor: '#0A0C10' },
 });

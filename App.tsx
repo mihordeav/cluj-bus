@@ -1,8 +1,36 @@
-import { useFonts, Outfit_300Light, Outfit_400Regular, Outfit_500Medium, Outfit_600SemiBold } from '@expo-google-fonts/outfit';
+import { useEffect } from 'react';
+import { useFonts, Outfit_300Light, Outfit_400Regular, Outfit_500Medium } from '@expo-google-fonts/outfit';
 import { StatusBar } from 'expo-status-bar';
 import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { RideScreen } from './src/components/RideScreen';
-import { themes } from './src/theme';
+import { theme } from './src/theme';
+
+function lockWebPageZoom() {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') return () => {};
+
+  const content =
+    'width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover';
+  let meta = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.name = 'viewport';
+    document.head.appendChild(meta);
+  }
+  meta.content = content;
+
+  const blockGesture = (event: Event) => {
+    event.preventDefault();
+  };
+  document.addEventListener('gesturestart', blockGesture, { passive: false });
+  document.addEventListener('gesturechange', blockGesture, { passive: false });
+  document.addEventListener('gestureend', blockGesture, { passive: false });
+
+  return () => {
+    document.removeEventListener('gesturestart', blockGesture);
+    document.removeEventListener('gesturechange', blockGesture);
+    document.removeEventListener('gestureend', blockGesture);
+  };
+}
 
 export default function App() {
   const { width, height } = useWindowDimensions();
@@ -10,10 +38,10 @@ export default function App() {
     Outfit_300Light,
     Outfit_400Regular,
     Outfit_500Medium,
-    Outfit_600SemiBold,
   });
   const framed = Platform.OS === 'web' && width > 560;
-  const theme = themes.dark;
+
+  useEffect(() => lockWebPageZoom(), []);
 
   if (!fontsLoaded && !fontError) {
     return <View style={[styles.boot, { backgroundColor: theme.stage }]} />;
@@ -28,7 +56,7 @@ export default function App() {
             ? [
                 styles.phone,
                 {
-                  height: Math.min(844, height - 40),
+                  height: Math.min(844, height - 48),
                 },
               ]
             : styles.full
@@ -50,7 +78,7 @@ const styles = StyleSheet.create({
   full: { flex: 1, width: '100%' },
   phone: {
     width: 390,
-    borderRadius: 40,
+    borderRadius: 36,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.08)',

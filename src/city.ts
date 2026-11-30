@@ -1,4 +1,5 @@
-import { buildPolyline, pointAlong, type LngLat, type Polyline } from './geo';
+import { buildPolyline, pointAlong, projectOnto, type LngLat, type Polyline } from './geo';
+import { streets } from './streets';
 
 export type StopOnRoute = {
   id: string;
@@ -6,6 +7,7 @@ export type StopOnRoute = {
   routeId: string;
   line: string;
   along: number;
+  routeLength: number;
   point: LngLat;
 };
 
@@ -38,6 +40,9 @@ export const SERVICE = {
 };
 
 export const PRESENTATION: LngLat = { lon: 23.5872, lat: 46.7701 };
+
+/** A point in the Bună Ziua neighborhood, a short walk from the stop. */
+export const BUNA_ZIUA: LngLat = { lon: 23.60614, lat: 46.74169 };
 
 const ROUTES: RouteSeed[] = [
   {
@@ -110,17 +115,22 @@ function buildModel(): CityModel {
   const stops: StopOnRoute[] = [];
 
   for (const route of ROUTES) {
-    const poly = buildPolyline(route.stops.map((stop) => ({ lon: stop.lon, lat: stop.lat })));
+    const poly = buildPolyline(streets[route.id] ?? route.stops.map((stop) => ({ lon: stop.lon, lat: stop.lat })));
     polylines[route.id] = poly;
     headsigns[route.id] = { forward: route.forward, back: route.back };
+    let previous = 0;
     route.stops.forEach((stop, index) => {
+      const snapped = projectOnto(poly, { lon: stop.lon, lat: stop.lat });
+      const along = Math.max(previous, snapped.along);
+      previous = along;
       stops.push({
         id: `${route.id}-${index}`,
         name: stop.name,
         routeId: route.id,
         line: route.line,
-        along: poly.cum[index] ?? 0,
-        point: { lon: stop.lon, lat: stop.lat },
+        along,
+        routeLength: poly.length,
+        point: snapped.point,
       });
     });
   }
@@ -142,11 +152,12 @@ type Seed = {
 };
 
 const SEEDS: Seed[] = [
-  { id: 'v35', fleet: '507', routeId: 'r35', line: '35', stopName: 'Europa Unită', metersBefore: 980, direction: 1, speed: 8 },
-  { id: 'v32', fleet: '221', routeId: 'r46', line: '46', stopName: 'Europa Unită', metersBefore: 1500, direction: 1, speed: 7.6 },
+  { id: 'v35a', fleet: '507', routeId: 'r35', line: '35', stopName: 'Bună Ziua', metersBefore: 520, direction: 1, speed: 8.2 },
+  { id: 'v35b', fleet: '514', routeId: 'r35', line: '35', stopName: 'Bună Ziua', metersBefore: 2600, direction: -1, speed: 7.2 },
+  { id: 'v46a', fleet: '221', routeId: 'r46', line: '46', stopName: 'Bună Ziua', metersBefore: 980, direction: 1, speed: 8 },
+  { id: 'v46b', fleet: '228', routeId: 'r46', line: '46', stopName: 'Bună Ziua', metersBefore: 3200, direction: -1, speed: 7.4 },
   { id: 'v24', fleet: '412', routeId: 'r24', line: '24', stopName: 'Piața Unirii', metersBefore: 1450, direction: 1, speed: 8.2 },
-  { id: 'v30', fleet: '330', routeId: 'r30', line: '30', stopName: 'Piața Unirii', metersBefore: 2500, direction: 1, speed: 7.6 },
-  { id: 'v24b', fleet: '418', routeId: 'r24', line: '24', stopName: 'Gară', metersBefore: 280, direction: -1, speed: 7.4 },
+  { id: 'v30', fleet: '330', routeId: 'r30', line: '30', stopName: 'Piața Unirii', metersBefore: 1800, direction: 1, speed: 7.6 },
 ];
 
 function place(seed: Seed): LiveVehicle {

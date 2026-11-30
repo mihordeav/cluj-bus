@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="%LANG_ISO_CODE%">
+  <head>
+    <meta charset="utf-8" />
+    <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+    <!-- Full-bleed map app: keep browser pinch off the page chrome; Leaflet owns map pinch. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover, shrink-to-fit=no"
+    />
+    <title>%WEB_TITLE%</title>
+    <style id="expo-reset">
+      html,
+      body {
+        height: 100%;
+        overscroll-behavior: none;
+        -webkit-text-size-adjust: 100%;
+        /* Block page pinch; Leaflet map uses touch-action: none instead. */
+        touch-action: pan-x pan-y;
+        -ms-touch-action: pan-x pan-y;
+      }
+      body {
+        overflow: hidden;
+      }
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+      /* Map surface only — do not put touch-action:none on html/body. */
+      .leaflet-container,
+      .leaflet-container.leaflet-touch-drag,
+      .leaflet-container.leaflet-touch-zoom {
+        touch-action: none;
+        -ms-touch-action: none;
+      }
+    </style>
+  </head>
+
+  <body>
+    <noscript> You need to enable JavaScript to run this app. </noscript>
+    <div id="root"></div>
+  </body>
+</html>
