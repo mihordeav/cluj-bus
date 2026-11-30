@@ -29,6 +29,7 @@ export function RideMap(props: RideMapProps) {
   const propsRef = useRef(props);
   propsRef.current = props;
   const [frame, setFrame] = useState(0);
+  const [latDelta, setLatDelta] = useState(0.03);
   const lastReason = useRef('');
 
   useEffect(() => {
@@ -63,6 +64,7 @@ export function RideMap(props: RideMapProps) {
         : [];
   const dimPaths = props.routePaths?.length ? props.routePaths : [];
   const stops = props.stops ?? [];
+  const showStops = latDelta <= 0.045 || focus.kind === 'stop';
 
   useEffect(() => {
     const current = propsRef.current;
@@ -116,6 +118,7 @@ export function RideMap(props: RideMapProps) {
         longitudeDelta: 0.03,
       }}
       onPanDrag={props.onGesture}
+      onRegionChangeComplete={(region) => setLatDelta(region.latitudeDelta)}
       rotateEnabled={false}
       pitchEnabled={false}
       toolbarEnabled={false}
@@ -158,19 +161,26 @@ export function RideMap(props: RideMapProps) {
           </View>
         </Marker>
       ) : null}
-      {stops.map((stop) => {
-        const active = focus.kind === 'stop' && focus.stopId === stop.id;
-        return (
-          <Marker
-            key={stop.id}
-            coordinate={{ latitude: stop.point.lat, longitude: stop.point.lon }}
-            anchor={{ x: 0.5, y: 0.5 }}
-            onPress={() => props.onSelectStop?.(stop)}
-          >
-            <View style={[styles.pickup, active ? styles.pickupOn : null]} />
-          </Marker>
-        );
-      })}
+      {showStops
+        ? stops.map((stop) => {
+            const active = focus.kind === 'stop' && focus.stopId === stop.id;
+            return (
+              <Marker
+                key={stop.id}
+                coordinate={{ latitude: stop.point.lat, longitude: stop.point.lon }}
+                anchor={{ x: 0.5, y: 0.92 }}
+                onPress={() => props.onSelectStop?.(stop)}
+              >
+                <View style={[styles.house, active ? styles.houseOn : null]}>
+                  <View style={[styles.houseRoof, active ? styles.houseRoofOn : null]} />
+                  <View style={[styles.houseBody, active ? styles.houseBodyOn : null]}>
+                    <View style={styles.houseDoor} />
+                  </View>
+                </View>
+              </Marker>
+            );
+          })
+        : null}
       {buses.map((vehicle) => {
         const selectedBus = vehicle.id === props.selectedId;
         return (
@@ -228,20 +238,49 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: '#F4F4F4',
   },
-  pickup: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    borderWidth: 1.5,
-    borderColor: '#F4F4F4',
-    backgroundColor: 'transparent',
+  house: {
+    width: 34,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
   },
-  pickupOn: {
+  houseOn: {
+    width: 38,
+    height: 40,
+  },
+  houseRoof: {
+    width: 0,
+    height: 0,
+    borderLeftWidth: 11,
+    borderRightWidth: 11,
+    borderBottomWidth: 9,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+    borderBottomColor: '#F4F4F4',
+  },
+  houseRoofOn: {
+    borderLeftWidth: 13,
+    borderRightWidth: 13,
+    borderBottomWidth: 11,
+  },
+  houseBody: {
     width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 2,
-    backgroundColor: 'rgba(244,244,244,0.12)',
+    height: 13,
+    borderRadius: 2,
+    backgroundColor: '#F4F4F4',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  houseBodyOn: {
+    width: 20,
+    height: 15,
+  },
+  houseDoor: {
+    width: 5,
+    height: 7,
+    borderTopLeftRadius: 1,
+    borderTopRightRadius: 1,
+    backgroundColor: 'rgba(10,10,10,0.32)',
   },
   busWrap: {
     width: 28,

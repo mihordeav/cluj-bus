@@ -73,11 +73,39 @@ export function RideMap(props: RideMapProps) {
         position: absolute; left: 2px; right: 2px; bottom: 3px; height: 2px;
         border-radius: 1px; background: rgba(10,10,10,0.22);
       }
-      .vine-stop {
-        width: 14px; height: 14px; border-radius: 7px; border: 1.5px solid ${theme.ink};
-        background: transparent; box-sizing: border-box; cursor: pointer;
+      .vine-house {
+        width: 34px; height: 36px;
+        display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+        cursor: pointer; pointer-events: auto;
       }
-      .vine-stop.on { width: 18px; height: 18px; border-radius: 9px; border-width: 2px; background: rgba(244,244,244,0.12); }
+      .vine-house-roof {
+        width: 0; height: 0;
+        border-left: 11px solid transparent;
+        border-right: 11px solid transparent;
+        border-bottom: 9px solid ${theme.ink};
+        filter: drop-shadow(0 1px 2px rgba(0,0,0,0.4));
+      }
+      .vine-house-body {
+        width: 18px; height: 13px;
+        background: ${theme.ink};
+        border-radius: 1px 1px 2px 2px;
+        position: relative;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.45);
+      }
+      .vine-house-body::after {
+        content: '';
+        position: absolute; left: 50%; bottom: 0; transform: translateX(-50%);
+        width: 5px; height: 7px;
+        border-radius: 1px 1px 0 0;
+        background: rgba(10,10,10,0.32);
+      }
+      .vine-house.on .vine-house-roof {
+        border-left-width: 13px; border-right-width: 13px; border-bottom-width: 11px;
+      }
+      .vine-house.on .vine-house-body {
+        width: 20px; height: 15px;
+        outline: 1px solid rgba(244,244,244,0.35);
+      }
       .vine-eta {
         background: ${theme.bubble}; color: ${theme.bubbleInk};
         border-radius: 999px; padding: 5px 10px;
@@ -189,31 +217,36 @@ export function RideMap(props: RideMapProps) {
           userRing.setLatLng([current.user.lat, current.user.lon]);
         }
 
+        const zoomIn = map.getZoom() >= 14.2;
+        const bounds = map.getBounds().pad(0.08);
         const stops = current.stops ?? [];
         const visibleStops = new Set<string>();
-        for (const stop of stops) {
-          visibleStops.add(stop.id);
-          const active = focus.kind === 'stop' && focus.stopId === stop.id;
-          const icon = L.divIcon({
-            className: '',
-            html: `<div class="vine-stop ${active ? 'on' : ''}"></div>`,
-            iconSize: [18, 18],
-            iconAnchor: [9, 9],
-          });
-          let mark = stopMarks.get(stop.id);
-          if (!mark) {
-            mark = L.marker([stop.point.lat, stop.point.lon], { icon, zIndexOffset: 300 }).addTo(map);
-            mark.on('click', () => {
-              const next = propsRef.current.stops?.find((item) => item.id === stop.id);
-              if (next) propsRef.current.onSelectStop?.(next);
+        if (zoomIn || focus.kind === 'stop') {
+          for (const stop of stops) {
+            const active = focus.kind === 'stop' && focus.stopId === stop.id;
+            if (!active && !bounds.contains([stop.point.lat, stop.point.lon])) continue;
+            visibleStops.add(stop.id);
+            const icon = L.divIcon({
+              className: '',
+              html: `<div class="vine-house ${active ? 'on' : ''}"><div class="vine-house-roof"></div><div class="vine-house-body"></div></div>`,
+              iconSize: [34, 36],
+              iconAnchor: [17, 34],
             });
-            const tip = L.tooltip({ permanent: false, direction: 'top', offset: [0, -10], className: 'vine-tip' });
-            tip.setContent(escapeHtml(stop.name));
-            mark.bindTooltip(tip);
-            stopMarks.set(stop.id, mark);
-          } else {
-            mark.setLatLng([stop.point.lat, stop.point.lon]);
-            mark.setIcon(icon);
+            let mark = stopMarks.get(stop.id);
+            if (!mark) {
+              mark = L.marker([stop.point.lat, stop.point.lon], { icon, zIndexOffset: 300 }).addTo(map);
+              mark.on('click', () => {
+                const next = propsRef.current.stops?.find((item) => item.id === stop.id);
+                if (next) propsRef.current.onSelectStop?.(next);
+              });
+              const tip = L.tooltip({ permanent: false, direction: 'top', offset: [0, -18], className: 'vine-tip' });
+              tip.setContent(escapeHtml(stop.name));
+              mark.bindTooltip(tip);
+              stopMarks.set(stop.id, mark);
+            } else {
+              mark.setLatLng([stop.point.lat, stop.point.lon]);
+              mark.setIcon(icon);
+            }
           }
         }
         for (const [id, mark] of stopMarks) {
