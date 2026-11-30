@@ -58,7 +58,10 @@ export function RideMap(props: RideMapProps) {
 
     const styleTag = document.createElement('style');
     styleTag.textContent = `
-      .leaflet-container { height: 100%; width: 100%; background: ${theme.mapGround}; font-family: Outfit, sans-serif; }
+      .leaflet-container {
+        height: 100%; width: 100%; background: ${theme.mapGround}; font-family: Outfit, sans-serif;
+        touch-action: none; -ms-touch-action: none;
+      }
       .leaflet-tile-pane { filter: invert(1) hue-rotate(185deg) saturate(0.28) brightness(0.62) contrast(1.18); }
       .leaflet-control-attribution { display: none; }
       .vine-bus {
@@ -126,9 +129,9 @@ export function RideMap(props: RideMapProps) {
         zoomControl: false,
         attributionControl: false,
         zoomSnap: 0.1,
-        scrollWheelZoom: false,
-        touchZoom: false,
-        doubleClickZoom: false,
+        scrollWheelZoom: true,
+        touchZoom: true,
+        doubleClickZoom: true,
         boxZoom: false,
         dragging: true,
       }).setView([46.746, 23.604], ZOOM_ALONE);

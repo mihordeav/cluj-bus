@@ -481,7 +481,11 @@ export function RideScreen() {
 
       <View
         onLayout={(event) => setSheetH(event.nativeEvent.layout.height)}
-        style={[styles.sheet, { backgroundColor: theme.sheet }]}
+        style={[
+          styles.sheet,
+          { backgroundColor: theme.sheet },
+          Platform.OS === 'web' ? ({ touchAction: 'pan-y' } as object) : null,
+        ]}
       >
         <View style={[styles.grabber, { backgroundColor: theme.grabber }]} />
         <SheetBody

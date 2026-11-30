@@ -125,8 +125,8 @@ export function RideMap(props: RideMapProps) {
       onPanDrag={props.onGesture}
       rotateEnabled={false}
       pitchEnabled={false}
-      zoomEnabled={false}
-      zoomTapEnabled={false}
+      zoomEnabled={true}
+      zoomTapEnabled={true}
       zoomControlEnabled={false}
       toolbarEnabled={false}
       showsCompass={false}
