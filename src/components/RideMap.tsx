@@ -40,15 +40,40 @@ export function RideMap(props: RideMapProps) {
     return () => cancelAnimationFrame(raf);
   }, []);
 
+  const focus = props.focus ?? { kind: 'none' as const };
+  const markers = props.vehicles ?? fleet.vehicles;
+  const allowed =
+    focus.kind === 'line'
+      ? new Set([focus.line])
+      : focus.kind === 'stop'
+        ? new Set(focus.lines)
+        : null;
+  const buses = markers.filter((vehicle) => {
+    if (allowed && !allowed.has(vehicle.line)) return false;
+    if (!props.showOthers && vehicle.id !== props.selectedId) return false;
+    return true;
+  });
+  const selected = buses.find((vehicle) => vehicle.id === props.selectedId) ?? null;
+  const paths =
+    props.routePaths && props.routePaths.length
+      ? props.routePaths
+      : props.path != null
+        ? props.path.length
+          ? [props.path]
+          : []
+        : selected && props.pickup && 'routeId' in selected
+          ? [lineFor(selected as LiveVehicle, props.pickup)]
+          : [];
+  const stops = props.stops ?? [];
+
   useEffect(() => {
     const current = propsRef.current;
     if (!current.follow) return;
-    const markers = current.vehicles ?? fleet.vehicles;
-    const selected = markers.find((vehicle) => vehicle.id === current.selectedId) ?? null;
     const points: LngLat[] = [];
     if (current.user) points.push(current.user);
     if (current.pickup) points.push(current.pickup.point);
-    if (selected) points.push(selected.point);
+    for (const vehicle of buses) points.push(vehicle.point);
+    for (const path of paths) for (const point of path) points.push(point);
     if (!points.length || !mapRef.current) return;
     let minLon = Infinity;
     let maxLon = -Infinity;
@@ -63,7 +88,9 @@ export function RideMap(props: RideMapProps) {
     const latSpan = Math.max(0.006, maxLat - minLat);
     const lonSpan = Math.max(0.006, maxLon - minLon);
     const extra = (current.bottomInset / 700) * latSpan;
-    const reason = `${current.selectedId ?? 'none'}:${points.length}:${Math.round(minLat * 10000)}:${Math.round(maxLat * 10000)}:${Math.round(minLon * 10000)}:${Math.round(maxLon * 10000)}`;
+    const focusKey =
+      focus.kind === 'none' ? 'none' : focus.kind === 'line' ? `line:${focus.line}` : `stop:${focus.stopId}`;
+    const reason = `${current.selectedId ?? 'none'}:${focusKey}:${points.length}:${Math.round(minLat * 10000)}:${Math.round(maxLat * 10000)}`;
     if (reason === lastReason.current) return;
     lastReason.current = reason;
     mapRef.current.animateToRegion(
@@ -75,13 +102,7 @@ export function RideMap(props: RideMapProps) {
       },
       600,
     );
-  }, [frame, props.follow, props.selectedId, props.bottomInset]);
-
-  const markers = props.vehicles ?? fleet.vehicles;
-  const selected = markers.find((vehicle) => vehicle.id === props.selectedId) ?? null;
-  const route =
-    props.path != null ? props.path : selected && props.pickup && 'routeId' in selected ? lineFor(selected as LiveVehicle, props.pickup) : [];
-  const buses = markers.filter((vehicle) => props.showOthers || vehicle.id === props.selectedId);
+  }, [frame, props.follow, props.selectedId, props.bottomInset, buses, paths, focus]);
 
   return (
     <MapView
@@ -102,13 +123,16 @@ export function RideMap(props: RideMapProps) {
       showsCompass={false}
       showsMyLocationButton={false}
     >
-      {route.length > 1 ? (
-        <Polyline
-          coordinates={route.map((point) => ({ latitude: point.lat, longitude: point.lon }))}
-          strokeColor={theme.ink}
-          strokeWidth={3}
-        />
-      ) : null}
+      {paths.map((path, index) =>
+        path.length > 1 ? (
+          <Polyline
+            key={`path-${index}`}
+            coordinates={path.map((point) => ({ latitude: point.lat, longitude: point.lon }))}
+            strokeColor={theme.ink}
+            strokeWidth={3}
+          />
+        ) : null,
+      )}
       {props.user && props.pickup ? (
         <Polyline
           coordinates={[
@@ -128,20 +152,26 @@ export function RideMap(props: RideMapProps) {
           </View>
         </Marker>
       ) : null}
-      {props.pickup ? (
-        <Marker
-          coordinate={{ latitude: props.pickup.point.lat, longitude: props.pickup.point.lon }}
-          anchor={{ x: 0.5, y: 0.5 }}
-        >
-          <View style={styles.pickup} />
-        </Marker>
-      ) : null}
+      {stops.map((stop) => {
+        const active = focus.kind === 'stop' && focus.stopId === stop.id;
+        return (
+          <Marker
+            key={stop.id}
+            coordinate={{ latitude: stop.point.lat, longitude: stop.point.lon }}
+            anchor={{ x: 0.5, y: 0.5 }}
+            onPress={() => props.onSelectStop?.(stop)}
+          >
+            <View style={[styles.pickup, active ? styles.pickupOn : null]} />
+          </Marker>
+        );
+      })}
       {buses.map((vehicle) => (
         <Marker
           key={vehicle.id}
           coordinate={{ latitude: vehicle.point.lat, longitude: vehicle.point.lon }}
           anchor={{ x: 0.5, y: 0.5 }}
           flat
+          onPress={() => props.onSelectLine?.(vehicle.line)}
         >
           <View style={[styles.bus, vehicle.id === props.selectedId ? styles.busOn : styles.busOff]}>
             <Text style={styles.busLabel}>{vehicle.line}</Text>
@@ -181,6 +211,12 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#F4F4F4',
     backgroundColor: 'transparent',
+  },
+  pickupOn: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
   },
   bus: {
     alignItems: 'center',

@@ -10,18 +10,56 @@ import {
 } from 'react-native';
 import { assign, distanceLabel, etaParts, walkLabel } from '../assign';
 import { fleet, model, type StopOnRoute } from '../city';
+import { haversine, type LngLat } from '../geo';
 import { useLive } from '../live';
 import { RideMap } from './RideMap';
+import type { MapFocus, MapStop } from './rideMapTypes';
 import { font, theme, type Theme } from '../theme';
 import { useUser } from '../useUser';
 
 type Phase = 'offer' | 'tracking' | 'arrived';
+
+function linesForStop(stop: { name: string; point: LngLat }): string[] {
+  const nearby = model.stops.filter(
+    (item) => item.name === stop.name || haversine(item.point, stop.point) <= 80,
+  );
+  return [...new Set(nearby.map((item) => item.line))];
+}
+
+function pathsForLines(lines: string[]): LngLat[][] {
+  const routeIds = new Set(
+    model.stops.filter((stop) => lines.includes(stop.line)).map((stop) => stop.routeId),
+  );
+  return [...routeIds]
+    .map((routeId) => model.polylines[routeId]?.coords ?? [])
+    .filter((path) => path.length > 1);
+}
+
+function mapStopsFromCity(): MapStop[] {
+  const byKey = new Map<string, MapStop>();
+  for (const stop of model.stops) {
+    const key = `${stop.name}|${stop.point.lat.toFixed(4)}|${stop.point.lon.toFixed(4)}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      if (!existing.lines.includes(stop.line)) existing.lines.push(stop.line);
+      continue;
+    }
+    byKey.set(key, {
+      id: stop.id,
+      name: stop.name,
+      point: stop.point,
+      lines: [stop.line],
+    });
+  }
+  return [...byKey.values()];
+}
 
 export function RideScreen() {
   const user = useUser();
   const live = useLive(user.point);
   const [phase, setPhase] = useState<Phase>('offer');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [focus, setFocus] = useState<MapFocus>({ kind: 'none' });
   const [follow, setFollow] = useState(true);
   const [sheetH, setSheetH] = useState(0);
   const [tick, setTick] = useState(0);
@@ -106,6 +144,50 @@ export function RideScreen() {
       ? options.find((option) => option.vehicleId !== shown?.vehicleId) ?? null
       : null;
 
+  const mapStops = useMemo(() => {
+    const cityStops = mapStopsFromCity();
+    if (live.status !== 'live' || !live.board?.stop) return cityStops;
+    const liveStop = live.board.stop;
+    const lines = [
+      ...new Set([
+        ...linesForStop({ name: liveStop.name, point: { lon: liveStop.lon, lat: liveStop.lat } }),
+        ...live.board.arrivals.map((bus) => bus.line),
+      ]),
+    ];
+    const already = cityStops.some(
+      (stop) => stop.name === liveStop.name && haversine(stop.point, { lon: liveStop.lon, lat: liveStop.lat }) <= 80,
+    );
+    if (already) {
+      return cityStops.map((stop) =>
+        stop.name === liveStop.name && haversine(stop.point, { lon: liveStop.lon, lat: liveStop.lat }) <= 80
+          ? { ...stop, lines: [...new Set([...stop.lines, ...lines])] }
+          : stop,
+      );
+    }
+    return [
+      ...cityStops,
+      {
+        id: 'live-stop',
+        name: liveStop.name,
+        point: { lon: liveStop.lon, lat: liveStop.lat },
+        lines,
+      },
+    ];
+  }, [live.status, live.board]);
+
+  const focusedLines =
+    focus.kind === 'line' ? [focus.line] : focus.kind === 'stop' ? focus.lines : null;
+  const routePaths = focusedLines ? pathsForLines(focusedLines) : [];
+  const mapVehicles =
+    live.status === 'live'
+      ? live.markers.map((bus) => ({
+          id: bus.id,
+          line: bus.line,
+          bearing: bus.bearing,
+          point: { lon: bus.lon, lat: bus.lat },
+        }))
+      : undefined;
+
   return (
     <View style={[styles.root, { backgroundColor: theme.sheet }]}>
       <RideMap
@@ -117,17 +199,30 @@ export function RideScreen() {
         follow={follow}
         bottomInset={sheetH}
         onGesture={() => setFollow(false)}
-        vehicles={
-          live.status === 'live'
-            ? live.markers.map((bus) => ({
-                id: bus.id,
-                line: bus.line,
-                bearing: bus.bearing,
-                point: { lon: bus.lon, lat: bus.lat },
-              }))
-            : undefined
-        }
-        path={live.status === 'live' ? [] : undefined}
+        vehicles={mapVehicles}
+        path={live.status === 'live' && !routePaths.length ? [] : undefined}
+        routePaths={routePaths}
+        stops={mapStops}
+        focus={focus}
+        onSelectLine={(line) => {
+          setFocus((current) =>
+            current.kind === 'line' && current.line === line ? { kind: 'none' } : { kind: 'line', line },
+          );
+          setFollow(true);
+          const match = options.find((option) => option.line === line);
+          if (match) setSelectedId(match.vehicleId);
+        }}
+        onSelectStop={(stop) => {
+          const lines = stop.lines.length ? stop.lines : linesForStop(stop);
+          setFocus((current) =>
+            current.kind === 'stop' && current.stopId === stop.id
+              ? { kind: 'none' }
+              : { kind: 'stop', stopId: stop.id, lines },
+          );
+          setFollow(true);
+          const match = options.find((option) => lines.includes(option.line));
+          if (match) setSelectedId(match.vehicleId);
+        }}
       />
 
       <View pointerEvents="none" style={styles.scrim} />

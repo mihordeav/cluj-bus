@@ -10,6 +10,18 @@ export type MapBus = {
   selected?: boolean;
 };
 
+export type MapStop = {
+  id: string;
+  name: string;
+  point: LngLat;
+  lines: string[];
+};
+
+export type MapFocus =
+  | { kind: 'none' }
+  | { kind: 'line'; line: string }
+  | { kind: 'stop'; stopId: string; lines: string[] };
+
 export type RideMapProps = {
   theme: ThemeName;
   user: LngLat | null;
@@ -21,4 +33,9 @@ export type RideMapProps = {
   onGesture: () => void;
   vehicles?: MapBus[];
   path?: LngLat[] | null;
+  stops?: MapStop[];
+  focus?: MapFocus;
+  routePaths?: LngLat[][];
+  onSelectLine?: (line: string) => void;
+  onSelectStop?: (stop: MapStop) => void;
 };
