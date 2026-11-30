@@ -99,7 +99,10 @@ export function useLive(point: LngLat | null) {
       const current = pointRef.current;
       if (!current) return;
       try {
-        const response = await fetch(endpoint(current));
+        const response = await fetch(endpoint(current), {
+          credentials: 'include',
+          cache: 'no-store',
+        });
         if (!response.ok) {
           if (alive) setStatus('sample');
           return;
