@@ -161,6 +161,7 @@ export function RideMap(props: RideMapProps) {
         interactive: false,
       }).addTo(map);
       map.on('dragstart', () => propsRef.current.onGesture());
+      map.on('zoomstart', () => propsRef.current.onGesture());
 
       const busMarks = new Map<string, import('leaflet').Marker>();
       const stopMarks = new Map<string, import('leaflet').Marker>();
