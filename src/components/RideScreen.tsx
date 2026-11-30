@@ -9,8 +9,8 @@ import {
 } from 'react-native';
 import { assign, distanceLabel, etaParts, walkLabel } from '../assign';
 import { fleet, model, type LiveVehicle, type StopOnRoute } from '../city';
-import { haversine, type LngLat } from '../geo';
-import { useLive } from '../live';
+import { buildPolyline, haversine, projectOnto, type LngLat } from '../geo';
+import { shapePaths, sliceShape, useLive, type LiveStop } from '../live';
 import { RideMap } from './RideMap';
 import type { MapFocus, MapStop } from './rideMapTypes';
 import { font, theme, type Theme } from '../theme';
@@ -22,6 +22,38 @@ const NEAR_M = 700;
 const POLE_M = 80;
 const PICKUP_RADIUS = 2400;
 const LIST_N = 3;
+
+function liveToStop(stop: LiveStop): StopOnRoute {
+  return {
+    id: stop.id,
+    name: stop.name,
+    routeId: 'live',
+    line: stop.lines[0] ?? '',
+    along: 0,
+    routeLength: 0,
+    point: { lat: stop.lat, lon: stop.lon },
+  };
+}
+
+function groupLiveCurbs(
+  origin: LngLat,
+  stops: LiveStop[],
+): Array<{ id: string; name: string; point: LngLat; poles: StopOnRoute[]; walkM: number; lines: string[] }> {
+  return stops
+    .map((stop) => {
+      const point = { lat: stop.lat, lon: stop.lon };
+      const pole = liveToStop(stop);
+      return {
+        id: stop.id,
+        name: stop.name,
+        point,
+        poles: [pole],
+        walkM: stop.walkM || haversine(origin, point),
+        lines: stop.lines,
+      };
+    })
+    .sort((a, b) => a.walkM - b.walkM);
+}
 
 type NextBus = {
   vehicleId: string;
@@ -164,14 +196,24 @@ export function RideScreen() {
   const curbRows = useMemo((): CurbRow[] => {
     if (!user.point) return [];
     const origin = user.point;
-    const curbs = groupCurbs(origin);
+    const liveStops = live.status === 'live' && live.board?.stops?.length ? live.board.stops : null;
+    const curbs = liveStops
+      ? groupLiveCurbs(origin, liveStops)
+      : groupCurbs(origin).map((curb) => ({
+          ...curb,
+          lines: [...new Set(curb.poles.map((pole) => pole.line))],
+        }));
     const vehicles = fleet.vehicles;
 
     return curbs.slice(0, LIST_N).map((curb) => {
-      let next = nextAtCurb(curb.poles, vehicles);
+      let next = liveStops ? null : nextAtCurb(curb.poles, vehicles);
       if (live.status === 'live' && live.board) {
         const liveStop = live.board.stop;
-        if (liveStop && (liveStop.name === curb.name || haversine(curb.point, { lon: liveStop.lon, lat: liveStop.lat }) <= POLE_M)) {
+        const onThisCurb =
+          liveStop &&
+          (liveStop.name === curb.name ||
+            haversine(curb.point, { lon: liveStop.lon, lat: liveStop.lat }) <= POLE_M);
+        if (onThisCurb) {
           const arrival = live.board.arrivals[0];
           if (arrival) {
             next = {
@@ -187,7 +229,7 @@ export function RideScreen() {
                 name: curb.name,
                 routeId: 'live',
                 line: arrival.line,
-                along: 0,
+                along: typeof arrival.along === 'number' ? arrival.along : 0,
                 routeLength: 0,
                 point: curb.point,
               },
@@ -196,10 +238,10 @@ export function RideScreen() {
             next = null;
           }
         } else {
-          const lines = new Set(curb.poles.map((pole) => pole.line));
+          const lines = new Set(curb.lines.length ? curb.lines : curb.poles.map((pole) => pole.line));
           let best: NextBus | null = null;
           for (const bus of live.board.nearby) {
-            if (!lines.has(bus.line)) continue;
+            if (lines.size && !lines.has(bus.line)) continue;
             const remainingM = haversine(curb.point, { lon: bus.lon, lat: bus.lat }) * 1.3;
             const etaSeconds = remainingM / (14 / 3.6);
             if (best && etaSeconds >= best.etaSeconds) continue;
@@ -216,7 +258,7 @@ export function RideScreen() {
                 name: curb.name,
                 routeId: 'live',
                 line: bus.line,
-                along: 0,
+                along: typeof bus.along === 'number' ? bus.along : 0,
                 routeLength: 0,
                 point: curb.point,
               },
@@ -229,7 +271,7 @@ export function RideScreen() {
         id: curb.id,
         name: curb.name,
         point: curb.point,
-        lines: [...new Set(curb.poles.map((pole) => pole.line))],
+        lines: curb.lines.length ? curb.lines : [...new Set(curb.poles.map((pole) => pole.line))],
         walkM: curb.walkM,
         poles: curb.poles,
         next,
@@ -240,15 +282,21 @@ export function RideScreen() {
   const mapCurbs = useMemo((): MapStop[] => {
     if (!user.point) return [];
     const origin = user.point;
-    const near = groupCurbs(origin).filter((curb) => curb.walkM <= NEAR_M);
-    const listIds = new Set(curbRows.map((row) => row.id));
+    const liveStops = live.status === 'live' && live.board?.stops?.length ? live.board.stops : null;
+    const near = liveStops
+      ? groupLiveCurbs(origin, liveStops).filter((curb) => curb.walkM <= NEAR_M)
+      : groupCurbs(origin).filter((curb) => curb.walkM <= NEAR_M);
     const merged = new Map<string, MapStop>();
     for (const curb of near) {
+      const lines =
+        'lines' in curb && Array.isArray(curb.lines) && curb.lines.length
+          ? (curb.lines as string[])
+          : [...new Set(curb.poles.map((pole) => pole.line))];
       merged.set(curb.id, {
         id: curb.id,
         name: curb.name,
         point: curb.point,
-        lines: [...new Set(curb.poles.map((pole) => pole.line))],
+        lines,
       });
     }
     for (const row of curbRows) {
@@ -260,9 +308,8 @@ export function RideScreen() {
       const row = curbRows.find((item) => item.id === chosenStopId);
       if (row) merged.set(row.id, { id: row.id, name: row.name, point: row.point, lines: row.lines });
     }
-    void listIds;
     return [...merged.values()];
-  }, [user.point, curbRows, chosenStopId]);
+  }, [user.point, curbRows, chosenStopId, live.status, live.board]);
 
   useEffect(() => {
     if (!curbRows.length) {
@@ -370,8 +417,31 @@ export function RideScreen() {
 
   const focusedLines =
     focus.kind === 'line' ? [focus.line] : focus.kind === 'stop' ? focus.lines : chosen ? chosen.lines : null;
+  const liveShapes = live.status === 'live' ? live.board?.shapes : undefined;
+  const liveShapeIds = useMemo(() => {
+    if (!liveShapes || !focusedLines?.length) return [] as string[];
+    const wanted = new Set(focusedLines);
+    const ids = new Set<string>();
+    for (const bus of live.markers) {
+      if (wanted.has(bus.line) && bus.shapeId) ids.add(bus.shapeId);
+    }
+    for (const arrival of live.board?.arrivals ?? []) {
+      if (wanted.has(arrival.line) && arrival.shapeId) ids.add(arrival.shapeId);
+    }
+    const lineShapes = live.board?.lineShapes || {};
+    for (const line of focusedLines) {
+      for (const id of lineShapes[line] ?? []) ids.add(id);
+    }
+    return [...ids];
+  }, [liveShapes, focusedLines, live.markers, live.board]);
   const routePaths =
-    phase === 'picking' ? [] : focusedLines && focus.kind !== 'none' ? pathsForLines(focusedLines) : [];
+    phase === 'picking'
+      ? []
+      : liveShapes && focusedLines && focus.kind !== 'none'
+        ? shapePaths(liveShapes, liveShapeIds)
+        : focusedLines && focus.kind !== 'none'
+          ? pathsForLines(focusedLines)
+          : [];
   const mapVehicles =
     live.status === 'live'
       ? live.markers.map((bus) => ({
@@ -379,8 +449,27 @@ export function RideScreen() {
           line: bus.line,
           bearing: bus.bearing,
           point: { lon: bus.lon, lat: bus.lat },
+          shapeId: bus.shapeId,
+          along: bus.along,
         }))
       : undefined;
+  const hotPath = useMemo(() => {
+    if (live.status !== 'live' || !liveShapes || !shown) return undefined;
+    const bus =
+      live.markers.find((item) => item.id === shown.vehicleId) ??
+      live.board?.nearby.find((item) => item.id === shown.vehicleId) ??
+      live.board?.arrivals.find((item) => item.id === shown.vehicleId);
+    if (!bus?.shapeId || bus.along == null || !chosen) return [];
+    const polyRows = liveShapes[bus.shapeId];
+    if (!polyRows?.length) return [];
+    const coords = polyRows
+      .filter((row) => Array.isArray(row) && row.length >= 2)
+      .map((row) => ({ lat: Number(row[0]), lon: Number(row[1]) }));
+    if (coords.length < 2) return [];
+    const poly = buildPolyline(coords);
+    const stopAlong = projectOnto(poly, chosen.point).along;
+    return sliceShape(liveShapes, bus.shapeId, bus.along, stopAlong);
+  }, [live.status, liveShapes, shown, live.markers, live.board, chosen]);
   const shownEta = shown && phase !== 'picking' ? etaParts(shown.etaSeconds) : null;
   const etaBubble =
     shown && shownEta && phase !== 'picking'
@@ -431,7 +520,7 @@ export function RideScreen() {
         bottomInset={sheetH}
         onGesture={() => setFollow(false)}
         vehicles={mapVehicles}
-        path={live.status === 'live' && !routePaths.length ? [] : undefined}
+        path={hotPath}
         routePaths={routePaths}
         stops={mapCurbs}
         focus={focus}

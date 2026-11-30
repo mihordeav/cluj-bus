@@ -30,11 +30,9 @@ function escapeHtml(value: string) {
     .replaceAll("'", '&#39;');
 }
 
-function busHtml(bearing: number, selected: boolean) {
-  const size = selected ? 34 : 28;
-  return `<div class="vine-bus ${selected ? 'on' : ''}" style="width:${size}px;height:${size}px">
-    <div class="vine-bus-body" style="transform:rotate(${bearing}deg)"></div>
-  </div>`;
+function busHtml(line: string, selected: boolean) {
+  const label = escapeHtml((line || '?').slice(0, 3));
+  return `<div class="vine-bus ${selected ? 'on' : ''}"><span class="vine-bus-line">${label}</span></div>`;
 }
 
 function stopHtml(active: boolean, label: string | null) {
@@ -65,30 +63,31 @@ export function RideMap(props: RideMapProps) {
       .leaflet-tile-pane { filter: invert(1) hue-rotate(185deg) saturate(0.28) brightness(0.62) contrast(1.18); }
       .leaflet-control-attribution { display: none; }
       .vine-bus {
+        min-width: 28px; height: 28px; padding: 0 7px;
         display: flex; align-items: center; justify-content: center;
         cursor: pointer; pointer-events: auto;
-      }
-      .vine-bus-body {
-        width: 11px; height: 20px;
         background: ${theme.ink};
-        border-radius: 3px 3px 5px 5px;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.55);
-        position: relative;
+        color: #0A0A0A;
+        border-radius: 9px;
+        box-shadow: 0 1px 4px rgba(0,0,0,0.55);
+        border: 1.5px solid rgba(10,10,10,0.18);
+        box-sizing: border-box;
       }
-      .vine-bus.on .vine-bus-body {
-        width: 13px; height: 24px;
-        border-radius: 3.5px 3.5px 6px 6px;
+      .vine-bus.on {
+        min-width: 34px; height: 34px; padding: 0 8px;
+        border-radius: 11px;
+        border-width: 2px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.65);
       }
-      .vine-bus-body::before {
-        content: '';
-        position: absolute; left: 1.5px; right: 1.5px; top: 2px; height: 4px;
-        border-radius: 1px; background: rgba(10,10,10,0.35);
+      .vine-bus-line {
+        font-family: Outfit, sans-serif;
+        font-size: 13px; line-height: 1; font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.02em;
+        color: #0A0A0A;
+        white-space: nowrap;
       }
-      .vine-bus-body::after {
-        content: '';
-        position: absolute; left: 2px; right: 2px; bottom: 3px; height: 2px;
-        border-radius: 1px; background: rgba(10,10,10,0.22);
-      }
+      .vine-bus.on .vine-bus-line { font-size: 15px; }
       .vine-curb {
         width: ${HIT}px; height: ${HIT + 20}px;
         display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
@@ -286,11 +285,12 @@ export function RideMap(props: RideMapProps) {
         for (const vehicle of filtered) {
           visible.add(vehicle.id);
           const selectedBus = vehicle.id === current.selectedId;
+          const size = selectedBus ? 34 : 28;
           const icon = L.divIcon({
             className: '',
-            html: busHtml(vehicle.bearing, selectedBus),
-            iconSize: [selectedBus ? 34 : 28, selectedBus ? 34 : 28],
-            iconAnchor: [selectedBus ? 17 : 14, selectedBus ? 17 : 14],
+            html: busHtml(vehicle.line, selectedBus),
+            iconSize: [size + 8, size],
+            iconAnchor: [(size + 8) / 2, size / 2],
           });
           let mark = busMarks.get(vehicle.id);
           if (!mark) {

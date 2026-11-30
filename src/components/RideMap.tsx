@@ -199,15 +199,13 @@ export function RideMap(props: RideMapProps) {
             key={vehicle.id}
             coordinate={{ latitude: vehicle.point.lat, longitude: vehicle.point.lon }}
             anchor={{ x: 0.5, y: 0.5 }}
-            flat
-            rotation={vehicle.bearing}
             onPress={() => props.onSelectLine?.(vehicle.line)}
+            tracksViewChanges={false}
           >
-            <View style={[styles.busWrap, selectedBus ? styles.busWrapOn : null]}>
-              <View style={[styles.busBody, selectedBus ? styles.busBodyOn : null]}>
-                <View style={styles.busGlass} />
-                <View style={styles.busTail} />
-              </View>
+            <View style={[styles.busChip, selectedBus ? styles.busChipOn : null]}>
+              <Text style={[styles.busLine, selectedBus ? styles.busLineOn : null]} numberOfLines={1}>
+                {(vehicle.line || '?').slice(0, 3)}
+              </Text>
             </View>
           </Marker>
         );
@@ -279,42 +277,34 @@ const styles = StyleSheet.create({
   curbDiscOn: {
     backgroundColor: '#F4F4F4',
   },
-  busWrap: {
-    width: 28,
+  busChip: {
+    minWidth: 28,
     height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  busWrapOn: {
-    width: 34,
-    height: 34,
-  },
-  busBody: {
-    width: 11,
-    height: 20,
-    borderRadius: 3,
+    paddingHorizontal: 7,
+    borderRadius: 9,
     backgroundColor: '#F4F4F4',
     alignItems: 'center',
-    paddingTop: 2,
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: 'rgba(10,10,10,0.18)',
   },
-  busBodyOn: {
-    width: 13,
-    height: 24,
-    borderRadius: 4,
+  busChipOn: {
+    minWidth: 34,
+    height: 34,
+    paddingHorizontal: 8,
+    borderRadius: 11,
+    borderWidth: 2,
   },
-  busGlass: {
-    width: 7,
-    height: 3.5,
-    borderRadius: 1,
-    backgroundColor: 'rgba(10,10,10,0.35)',
+  busLine: {
+    color: '#0A0A0A',
+    fontSize: 13,
+    lineHeight: 15,
+    fontFamily: 'Outfit_500Medium',
+    fontVariant: ['tabular-nums'],
   },
-  busTail: {
-    position: 'absolute',
-    bottom: 3,
-    width: 6,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: 'rgba(10,10,10,0.22)',
+  busLineOn: {
+    fontSize: 15,
+    lineHeight: 17,
   },
   etaBubble: {
     backgroundColor: '#0A0A0A',

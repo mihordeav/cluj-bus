@@ -8,6 +8,8 @@ export type MapBus = {
   point: LngLat;
   bearing: number;
   selected?: boolean;
+  shapeId?: string;
+  along?: number;
 };
 
 export type MapStop = {
