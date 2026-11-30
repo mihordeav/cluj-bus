@@ -6,6 +6,14 @@ import { slicePolyline, type LngLat } from '../geo';
 import { theme } from '../theme';
 import type { RideMapProps } from './rideMapTypes';
 
+const HIT = 56;
+const DISC = 16;
+const ZOOM_CLOSE_DELTA = 0.012;
+const ZOOM_ALONE_DELTA = 0.018;
+const SETTLE_MS = 800;
+const PAD_TOP = 64;
+const PAD_BOTTOM = 24;
+
 const darkStyle: MapStyleElement[] = [
   { elementType: 'geometry', stylers: [{ color: '#0A0C10' }] },
   { elementType: 'labels.text.fill', stylers: [{ color: '#6A6A6A' }] },
@@ -29,8 +37,7 @@ export function RideMap(props: RideMapProps) {
   const propsRef = useRef(props);
   propsRef.current = props;
   const [frame, setFrame] = useState(0);
-  const [latDelta, setLatDelta] = useState(0.03);
-  const lastReason = useRef('');
+  const settledToken = useRef(-1);
 
   useEffect(() => {
     let raf = 0;
@@ -64,18 +71,19 @@ export function RideMap(props: RideMapProps) {
         : [];
   const dimPaths = props.routePaths?.length ? props.routePaths : [];
   const stops = props.stops ?? [];
-  const showStops = latDelta <= 0.045 || focus.kind === 'stop';
 
   useEffect(() => {
     const current = propsRef.current;
-    if (!current.follow) return;
+    if (!current.follow || current.settleToken == null) return;
+    if (settledToken.current === current.settleToken) return;
+    settledToken.current = current.settleToken;
+    if (!mapRef.current) return;
+
     const points: LngLat[] = [];
     if (current.user) points.push(current.user);
-    if (current.pickup) points.push(current.pickup.point);
-    for (const vehicle of buses) points.push(vehicle.point);
-    for (const path of dimPaths) for (const point of path) points.push(point);
-    for (const point of hotPath) points.push(point);
-    if (!points.length || !mapRef.current) return;
+    for (const stop of stops) points.push(stop.point);
+    if (!points.length) return;
+
     let minLon = Infinity;
     let maxLon = -Infinity;
     let minLat = Infinity;
@@ -86,24 +94,21 @@ export function RideMap(props: RideMapProps) {
       minLat = Math.min(minLat, point.lat);
       maxLat = Math.max(maxLat, point.lat);
     }
-    const latSpan = Math.max(0.006, maxLat - minLat);
-    const lonSpan = Math.max(0.006, maxLon - minLon);
-    const extra = (current.bottomInset / 700) * latSpan;
-    const focusKey =
-      focus.kind === 'none' ? 'none' : focus.kind === 'line' ? `line:${focus.line}` : `stop:${focus.stopId}`;
-    const reason = `${current.selectedId ?? 'none'}:${focusKey}:${points.length}:${Math.round(minLat * 10000)}:${Math.round(maxLat * 10000)}`;
-    if (reason === lastReason.current) return;
-    lastReason.current = reason;
+
+    const alone = points.length === 1 || stops.length === 0;
+    const latSpan = alone ? ZOOM_ALONE_DELTA : Math.max(ZOOM_CLOSE_DELTA, (maxLat - minLat) * 1.45);
+    const lonSpan = alone ? ZOOM_ALONE_DELTA : Math.max(ZOOM_CLOSE_DELTA, (maxLon - minLon) * 1.45);
+    const extra = ((current.bottomInset + PAD_BOTTOM) / 700) * latSpan;
     mapRef.current.animateToRegion(
       {
-        latitude: (minLat + maxLat) / 2 - extra * 0.25,
+        latitude: (minLat + maxLat) / 2 - extra * 0.2 - PAD_TOP / 12000,
         longitude: (minLon + maxLon) / 2,
-        latitudeDelta: Math.min(0.18, latSpan * 1.6 + extra),
-        longitudeDelta: Math.min(0.18, lonSpan * 1.6),
+        latitudeDelta: Math.min(0.05, latSpan + extra),
+        longitudeDelta: Math.min(0.05, lonSpan),
       },
-      600,
+      SETTLE_MS,
     );
-  }, [frame, props.follow, props.selectedId, props.bottomInset, buses, dimPaths, hotPath, focus]);
+  }, [frame, props.follow, props.settleToken, props.bottomInset, stops]);
 
   return (
     <MapView
@@ -114,13 +119,15 @@ export function RideMap(props: RideMapProps) {
       initialRegion={{
         latitude: 46.746,
         longitude: 23.604,
-        latitudeDelta: 0.03,
-        longitudeDelta: 0.03,
+        latitudeDelta: ZOOM_ALONE_DELTA,
+        longitudeDelta: ZOOM_ALONE_DELTA,
       }}
       onPanDrag={props.onGesture}
-      onRegionChangeComplete={(region) => setLatDelta(region.latitudeDelta)}
       rotateEnabled={false}
       pitchEnabled={false}
+      zoomEnabled={false}
+      zoomTapEnabled={false}
+      zoomControlEnabled={false}
       toolbarEnabled={false}
       showsCompass={false}
       showsMyLocationButton={false}
@@ -153,34 +160,38 @@ export function RideMap(props: RideMapProps) {
           lineDashPattern={[1, 8]}
         />
       ) : null}
+      {stops.map((stop) => {
+        const active = props.chosenStopId === stop.id;
+        return (
+          <Marker
+            key={stop.id}
+            coordinate={{ latitude: stop.point.lat, longitude: stop.point.lon }}
+            anchor={{ x: 0.5, y: 0.72 }}
+            onPress={() => props.onSelectStop?.(stop)}
+            tracksViewChanges={false}
+          >
+            <View style={styles.curb}>
+              {active ? <Text style={styles.curbName}>{stop.name}</Text> : <View style={styles.curbNameSpacer} />}
+              <View style={styles.curbHit}>
+                <View style={[styles.curbDisc, active ? styles.curbDiscOn : null]} />
+              </View>
+            </View>
+          </Marker>
+        );
+      })}
       {props.user ? (
-        <Marker coordinate={{ latitude: props.user.lat, longitude: props.user.lon }} anchor={{ x: 0.5, y: 0.5 }}>
+        <Marker
+          coordinate={{ latitude: props.user.lat, longitude: props.user.lon }}
+          anchor={{ x: 0.5, y: 0.5 }}
+          tappable={false}
+          tracksViewChanges={false}
+        >
           <View style={styles.userWrap}>
             <View style={styles.userRing} />
             <View style={styles.user} />
           </View>
         </Marker>
       ) : null}
-      {showStops
-        ? stops.map((stop) => {
-            const active = focus.kind === 'stop' && focus.stopId === stop.id;
-            return (
-              <Marker
-                key={stop.id}
-                coordinate={{ latitude: stop.point.lat, longitude: stop.point.lon }}
-                anchor={{ x: 0.5, y: 0.92 }}
-                onPress={() => props.onSelectStop?.(stop)}
-              >
-                <View style={[styles.house, active ? styles.houseOn : null]}>
-                  <View style={[styles.houseRoof, active ? styles.houseRoofOn : null]} />
-                  <View style={[styles.houseBody, active ? styles.houseBodyOn : null]}>
-                    <View style={styles.houseDoor} />
-                  </View>
-                </View>
-              </Marker>
-            );
-          })
-        : null}
       {buses.map((vehicle) => {
         const selectedBus = vehicle.id === props.selectedId;
         return (
@@ -238,49 +249,35 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: '#F4F4F4',
   },
-  house: {
-    width: 34,
-    height: 36,
+  curb: {
+    width: HIT,
     alignItems: 'center',
-    justifyContent: 'flex-end',
   },
-  houseOn: {
-    width: 38,
-    height: 40,
+  curbName: {
+    marginBottom: 6,
+    color: '#F4F4F4',
+    fontSize: 13,
+    lineHeight: 16,
+    fontFamily: 'Outfit_400Regular',
+    maxWidth: 140,
   },
-  houseRoof: {
-    width: 0,
-    height: 0,
-    borderLeftWidth: 11,
-    borderRightWidth: 11,
-    borderBottomWidth: 9,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    borderBottomColor: '#F4F4F4',
+  curbNameSpacer: {
+    height: 22,
   },
-  houseRoofOn: {
-    borderLeftWidth: 13,
-    borderRightWidth: 13,
-    borderBottomWidth: 11,
+  curbHit: {
+    width: HIT,
+    height: HIT,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  houseBody: {
-    width: 18,
-    height: 13,
-    borderRadius: 2,
+  curbDisc: {
+    width: DISC,
+    height: DISC,
+    borderRadius: DISC / 2,
+    backgroundColor: 'rgba(244,244,244,0.55)',
+  },
+  curbDiscOn: {
     backgroundColor: '#F4F4F4',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
-  houseBodyOn: {
-    width: 20,
-    height: 15,
-  },
-  houseDoor: {
-    width: 5,
-    height: 7,
-    borderTopLeftRadius: 1,
-    borderTopRightRadius: 1,
-    backgroundColor: 'rgba(10,10,10,0.32)',
   },
   busWrap: {
     width: 28,

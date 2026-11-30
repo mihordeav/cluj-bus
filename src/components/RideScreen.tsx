@@ -2,14 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
-  ScrollView,
   StatusBar as NativeStatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { assign, distanceLabel, etaParts, walkLabel } from '../assign';
-import { fleet, model, type StopOnRoute } from '../city';
+import { fleet, model, type LiveVehicle, type StopOnRoute } from '../city';
 import { haversine, type LngLat } from '../geo';
 import { useLive } from '../live';
 import { RideMap } from './RideMap';
@@ -17,11 +16,33 @@ import type { MapFocus, MapStop } from './rideMapTypes';
 import { font, theme, type Theme } from '../theme';
 import { useUser } from '../useUser';
 
-type Phase = 'offer' | 'tracking' | 'arrived';
+type Phase = 'picking' | 'offer' | 'tracking' | 'arrived';
+
+const NEAR_M = 700;
+const POLE_M = 80;
+const PICKUP_RADIUS = 2400;
+const LIST_N = 3;
+
+type NextBus = {
+  vehicleId: string;
+  fleet: string;
+  line: string;
+  headsign: string;
+  routeId: string;
+  etaSeconds: number;
+  remainingM: number;
+  stop: StopOnRoute;
+};
+
+type CurbRow = MapStop & {
+  walkM: number;
+  poles: StopOnRoute[];
+  next: NextBus | null;
+};
 
 function linesForStop(stop: { name: string; point: LngLat }): string[] {
   const nearby = model.stops.filter(
-    (item) => item.name === stop.name || haversine(item.point, stop.point) <= 80,
+    (item) => item.name === stop.name || haversine(item.point, stop.point) <= POLE_M,
   );
   return [...new Set(nearby.map((item) => item.line))];
 }
@@ -35,35 +56,81 @@ function pathsForLines(lines: string[]): LngLat[][] {
     .filter((path) => path.length > 1);
 }
 
-function mapStopsFromCity(): MapStop[] {
-  const byKey = new Map<string, MapStop>();
-  for (const stop of model.stops) {
-    const key = `${stop.name}|${stop.point.lat.toFixed(4)}|${stop.point.lon.toFixed(4)}`;
-    const existing = byKey.get(key);
-    if (existing) {
-      if (!existing.lines.includes(stop.line)) existing.lines.push(stop.line);
-      continue;
-    }
-    byKey.set(key, {
-      id: stop.id,
-      name: stop.name,
-      point: stop.point,
-      lines: [stop.line],
+function groupCurbs(origin: LngLat): Array<{ id: string; name: string; point: LngLat; poles: StopOnRoute[]; walkM: number }> {
+  const used = new Set<string>();
+  const curbs: Array<{ id: string; name: string; point: LngLat; poles: StopOnRoute[]; walkM: number }> = [];
+  const ranked = [...model.stops]
+    .map((stop) => ({ stop, walkM: haversine(origin, stop.point) }))
+    .sort((a, b) => a.walkM - b.walkM);
+
+  for (const { stop, walkM } of ranked) {
+    if (used.has(stop.id)) continue;
+    if (walkM > PICKUP_RADIUS) continue;
+    const poles = model.stops.filter(
+      (item) =>
+        (item.name === stop.name || haversine(item.point, stop.point) <= POLE_M) &&
+        haversine(item.point, stop.point) <= POLE_M,
+    );
+    for (const pole of poles) used.add(pole.id);
+    const nearest = poles.slice().sort((a, b) => haversine(origin, a.point) - haversine(origin, b.point))[0] ?? stop;
+    curbs.push({
+      id: nearest.id,
+      name: nearest.name,
+      point: nearest.point,
+      poles,
+      walkM: haversine(origin, nearest.point),
     });
   }
-  return [...byKey.values()];
+  return curbs;
+}
+
+function nextAtCurb(poles: StopOnRoute[], vehicles: LiveVehicle[]): NextBus | null {
+  let best: NextBus | null = null;
+  for (const stop of poles) {
+    const wanted: 1 | -1 = stop.along <= stop.routeLength - stop.along ? 1 : -1;
+    for (const vehicle of vehicles) {
+      if (vehicle.routeId !== stop.routeId) continue;
+      if (vehicle.direction !== wanted) continue;
+      const remainingM =
+        vehicle.direction === 1 ? stop.along - vehicle.along : vehicle.along - stop.along;
+      if (remainingM < -160 || remainingM > 7000) continue;
+      const etaSeconds = Math.max(0, remainingM) / vehicle.speed;
+      if (best && etaSeconds >= best.etaSeconds) continue;
+      best = {
+        vehicleId: vehicle.id,
+        fleet: vehicle.fleet,
+        line: vehicle.line,
+        headsign: vehicle.headsign,
+        routeId: vehicle.routeId,
+        etaSeconds,
+        remainingM,
+        stop,
+      };
+    }
+  }
+  return best;
+}
+
+function busLabel(next: NextBus | null): string {
+  if (!next) return 'niciunul';
+  const eta = etaParts(next.etaSeconds);
+  if (eta.arrived) return `${next.line} · acum`;
+  return `${next.line} · ${eta.value} min`;
 }
 
 export function RideScreen() {
   const user = useUser();
   const live = useLive(user.point);
-  const [phase, setPhase] = useState<Phase>('offer');
+  const [phase, setPhase] = useState<Phase>('picking');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [chosenStopId, setChosenStopId] = useState<string | null>(null);
   const [focus, setFocus] = useState<MapFocus>({ kind: 'none' });
   const [follow, setFollow] = useState(true);
+  const [settleToken, setSettleToken] = useState(0);
   const [sheetH, setSheetH] = useState(0);
   const [tick, setTick] = useState(0);
   const trackedId = useRef<string | null>(null);
+  const hadPoint = useRef(false);
 
   useEffect(() => {
     let frame = 0;
@@ -80,43 +147,202 @@ export function RideScreen() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  useEffect(() => {
+    if (!user.point) {
+      hadPoint.current = false;
+      return;
+    }
+    if (!hadPoint.current) {
+      hadPoint.current = true;
+      setSettleToken((value) => value + 1);
+      setFollow(true);
+      setPhase('picking');
+      trackedId.current = null;
+    }
+  }, [user.point]);
+
+  const curbRows = useMemo((): CurbRow[] => {
+    if (!user.point) return [];
+    const origin = user.point;
+    const curbs = groupCurbs(origin);
+    const vehicles = fleet.vehicles;
+
+    return curbs.slice(0, LIST_N).map((curb) => {
+      let next = nextAtCurb(curb.poles, vehicles);
+      if (live.status === 'live' && live.board) {
+        const liveStop = live.board.stop;
+        if (liveStop && (liveStop.name === curb.name || haversine(curb.point, { lon: liveStop.lon, lat: liveStop.lat }) <= POLE_M)) {
+          const arrival = live.board.arrivals[0];
+          if (arrival) {
+            next = {
+              vehicleId: arrival.id,
+              fleet: arrival.fleet,
+              line: arrival.line,
+              headsign: arrival.headsign || 'stație',
+              routeId: 'live',
+              etaSeconds: arrival.etaSeconds,
+              remainingM: arrival.remainingM,
+              stop: {
+                id: curb.id,
+                name: curb.name,
+                routeId: 'live',
+                line: arrival.line,
+                along: 0,
+                routeLength: 0,
+                point: curb.point,
+              },
+            };
+          } else {
+            next = null;
+          }
+        } else {
+          const lines = new Set(curb.poles.map((pole) => pole.line));
+          let best: NextBus | null = null;
+          for (const bus of live.board.nearby) {
+            if (!lines.has(bus.line)) continue;
+            const remainingM = haversine(curb.point, { lon: bus.lon, lat: bus.lat }) * 1.3;
+            const etaSeconds = remainingM / (14 / 3.6);
+            if (best && etaSeconds >= best.etaSeconds) continue;
+            best = {
+              vehicleId: bus.id,
+              fleet: bus.id,
+              line: bus.line,
+              headsign: 'stație',
+              routeId: 'live',
+              etaSeconds,
+              remainingM,
+              stop: {
+                id: curb.id,
+                name: curb.name,
+                routeId: 'live',
+                line: bus.line,
+                along: 0,
+                routeLength: 0,
+                point: curb.point,
+              },
+            };
+          }
+          next = best;
+        }
+      }
+      return {
+        id: curb.id,
+        name: curb.name,
+        point: curb.point,
+        lines: [...new Set(curb.poles.map((pole) => pole.line))],
+        walkM: curb.walkM,
+        poles: curb.poles,
+        next,
+      };
+    });
+  }, [user.point, live.status, live.board, tick]);
+
+  const mapCurbs = useMemo((): MapStop[] => {
+    if (!user.point) return [];
+    const origin = user.point;
+    const near = groupCurbs(origin).filter((curb) => curb.walkM <= NEAR_M);
+    const listIds = new Set(curbRows.map((row) => row.id));
+    const merged = new Map<string, MapStop>();
+    for (const curb of near) {
+      merged.set(curb.id, {
+        id: curb.id,
+        name: curb.name,
+        point: curb.point,
+        lines: [...new Set(curb.poles.map((pole) => pole.line))],
+      });
+    }
+    for (const row of curbRows) {
+      if (!merged.has(row.id)) {
+        merged.set(row.id, { id: row.id, name: row.name, point: row.point, lines: row.lines });
+      }
+    }
+    if (chosenStopId && !merged.has(chosenStopId)) {
+      const row = curbRows.find((item) => item.id === chosenStopId);
+      if (row) merged.set(row.id, { id: row.id, name: row.name, point: row.point, lines: row.lines });
+    }
+    void listIds;
+    return [...merged.values()];
+  }, [user.point, curbRows, chosenStopId]);
+
+  useEffect(() => {
+    if (!curbRows.length) {
+      setChosenStopId(null);
+      return;
+    }
+    setChosenStopId((current) => {
+      if (current && curbRows.some((row) => row.id === current)) return current;
+      return curbRows[0].id;
+    });
+  }, [curbRows]);
+
+  const chosen = curbRows.find((row) => row.id === chosenStopId) ?? curbRows[0] ?? null;
+
   const sample = useMemo(() => {
     if (!user.point || !user.inside || live.status === 'live') return null;
-    return assign(user.point, fleet.vehicles, model.stops);
-  }, [user.point, user.inside, live.status, tick]);
+    if (!chosen) return assign(user.point, fleet.vehicles, model.stops);
+    const next = chosen.next;
+    return {
+      pickup: chosen.poles[0] ?? {
+        id: chosen.id,
+        name: chosen.name,
+        routeId: next?.routeId ?? '',
+        line: next?.line ?? '',
+        along: 0,
+        routeLength: 0,
+        point: chosen.point,
+      },
+      walkM: chosen.walkM,
+      options: next
+        ? [
+            {
+              vehicleId: next.vehicleId,
+              fleet: next.fleet,
+              line: next.line,
+              headsign: next.headsign,
+              routeId: next.routeId,
+              etaSeconds: next.etaSeconds,
+              remainingM: next.remainingM,
+              stop: next.stop,
+            },
+          ]
+        : [],
+    };
+  }, [user.point, user.inside, live.status, chosen, tick]);
 
   const ride = useMemo(() => {
-    const board = live.board;
-    const stop = board?.stop;
-    if (live.status !== 'live' || !board || !stop) return sample;
-    const pickup: StopOnRoute = {
-      id: 'live',
-      name: stop.name,
-      routeId: 'live',
-      line: '',
-      along: 0,
-      routeLength: 0,
-      point: { lon: stop.lon, lat: stop.lat },
-    };
-    return {
-      pickup,
-      walkM: stop.walkM,
-      options: board.arrivals.map((bus) => ({
-        vehicleId: bus.id,
-        fleet: bus.fleet,
-        line: bus.line,
-        headsign: bus.headsign || 'stație',
+    if (live.status === 'live' && live.board && chosen) {
+      const pickup: StopOnRoute = {
+        id: chosen.id,
+        name: chosen.name,
         routeId: 'live',
-        etaSeconds: bus.etaSeconds,
-        remainingM: bus.remainingM,
-        stop: pickup,
-      })),
-    };
-  }, [live.status, live.board, sample]);
+        line: chosen.next?.line ?? '',
+        along: 0,
+        routeLength: 0,
+        point: chosen.point,
+      };
+      const options = chosen.next
+        ? [
+            {
+              vehicleId: chosen.next.vehicleId,
+              fleet: chosen.next.fleet,
+              line: chosen.next.line,
+              headsign: chosen.next.headsign,
+              routeId: 'live',
+              etaSeconds: chosen.next.etaSeconds,
+              remainingM: chosen.next.remainingM,
+              stop: pickup,
+            },
+          ]
+        : [];
+      return { pickup, walkM: chosen.walkM, options };
+    }
+    return sample;
+  }, [live.status, live.board, chosen, sample]);
 
   const options = ride?.options ?? [];
 
   useEffect(() => {
+    if (phase === 'picking') return;
     if (phase === 'offer') {
       if (!options.length) return;
       if (!selectedId || !options.some((option) => option.vehicleId === selectedId)) {
@@ -136,48 +362,16 @@ export function RideScreen() {
     Platform.OS === 'ios' ? 54 : Platform.OS === 'android' ? (NativeStatusBar.currentHeight ?? 24) + 8 : 16;
   const selectedOffer = options.find((option) => option.vehicleId === selectedId) ?? options[0] ?? null;
   const shown =
-    phase === 'offer'
+    phase === 'picking'
       ? selectedOffer
-      : (options.find((option) => option.vehicleId === trackedId.current) ?? selectedOffer);
-  const nextBus =
-    phase === 'offer'
-      ? options.find((option) => option.vehicleId !== shown?.vehicleId) ?? null
-      : null;
-
-  const mapStops = useMemo(() => {
-    const cityStops = mapStopsFromCity();
-    if (live.status !== 'live' || !live.board?.stop) return cityStops;
-    const liveStop = live.board.stop;
-    const lines = [
-      ...new Set([
-        ...linesForStop({ name: liveStop.name, point: { lon: liveStop.lon, lat: liveStop.lat } }),
-        ...live.board.arrivals.map((bus) => bus.line),
-      ]),
-    ];
-    const already = cityStops.some(
-      (stop) => stop.name === liveStop.name && haversine(stop.point, { lon: liveStop.lon, lat: liveStop.lat }) <= 80,
-    );
-    if (already) {
-      return cityStops.map((stop) =>
-        stop.name === liveStop.name && haversine(stop.point, { lon: liveStop.lon, lat: liveStop.lat }) <= 80
-          ? { ...stop, lines: [...new Set([...stop.lines, ...lines])] }
-          : stop,
-      );
-    }
-    return [
-      ...cityStops,
-      {
-        id: 'live-stop',
-        name: liveStop.name,
-        point: { lon: liveStop.lon, lat: liveStop.lat },
-        lines,
-      },
-    ];
-  }, [live.status, live.board]);
+      : phase === 'offer'
+        ? selectedOffer
+        : (options.find((option) => option.vehicleId === trackedId.current) ?? selectedOffer);
 
   const focusedLines =
-    focus.kind === 'line' ? [focus.line] : focus.kind === 'stop' ? focus.lines : null;
-  const routePaths = focusedLines ? pathsForLines(focusedLines) : [];
+    focus.kind === 'line' ? [focus.line] : focus.kind === 'stop' ? focus.lines : chosen ? chosen.lines : null;
+  const routePaths =
+    phase === 'picking' ? [] : focusedLines && focus.kind !== 'none' ? pathsForLines(focusedLines) : [];
   const mapVehicles =
     live.status === 'live'
       ? live.markers.map((bus) => ({
@@ -187,50 +381,72 @@ export function RideScreen() {
           point: { lon: bus.lon, lat: bus.lat },
         }))
       : undefined;
-  const shownEta = shown ? etaParts(shown.etaSeconds) : null;
+  const shownEta = shown && phase !== 'picking' ? etaParts(shown.etaSeconds) : null;
   const etaBubble =
-    shown && shownEta
+    shown && shownEta && phase !== 'picking'
       ? shownEta.arrived || phase === 'arrived'
         ? 'acum'
         : `${shownEta.value} min`
       : null;
+
+  const pickStop = (stop: MapStop) => {
+    if (chosenStopId === stop.id) return;
+    setChosenStopId(stop.id);
+    const lines = stop.lines.length ? stop.lines : linesForStop(stop);
+    setFocus({ kind: 'stop', stopId: stop.id, lines });
+    const row = curbRows.find((item) => item.id === stop.id);
+    if (row?.next) setSelectedId(row.next.vehicleId);
+  };
+
+  const relocate = () => {
+    user.share();
+    setFollow(true);
+    setSettleToken((value) => value + 1);
+    setPhase('picking');
+    trackedId.current = null;
+  };
+
+  const pickupPoint =
+    chosen && (phase === 'picking' || phase === 'offer' || shown)
+      ? {
+          id: chosen.id,
+          name: chosen.name,
+          routeId: chosen.next?.routeId ?? chosen.poles[0]?.routeId ?? '',
+          line: chosen.next?.line ?? '',
+          along: chosen.poles[0]?.along ?? 0,
+          routeLength: chosen.poles[0]?.routeLength ?? 0,
+          point: chosen.point,
+        }
+      : ride?.pickup ?? null;
 
   return (
     <View style={[styles.root, { backgroundColor: theme.stage }]}>
       <RideMap
         theme="dark"
         user={user.point}
-        pickup={phase === 'offer' || shown ? ride?.pickup ?? null : null}
-        selectedId={shown?.vehicleId ?? null}
-        showOthers={phase === 'offer'}
+        pickup={pickupPoint}
+        selectedId={phase === 'picking' ? null : shown?.vehicleId ?? null}
+        showOthers={phase === 'picking' || phase === 'offer'}
         follow={follow}
         bottomInset={sheetH}
         onGesture={() => setFollow(false)}
         vehicles={mapVehicles}
         path={live.status === 'live' && !routePaths.length ? [] : undefined}
         routePaths={routePaths}
-        stops={mapStops}
+        stops={mapCurbs}
         focus={focus}
         etaBubble={etaBubble}
+        chosenStopId={chosenStopId}
+        settleToken={settleToken}
         onSelectLine={(line) => {
+          if (phase === 'picking') return;
           setFocus((current) =>
             current.kind === 'line' && current.line === line ? { kind: 'none' } : { kind: 'line', line },
           );
-          setFollow(true);
           const match = options.find((option) => option.line === line);
           if (match) setSelectedId(match.vehicleId);
         }}
-        onSelectStop={(stop) => {
-          const lines = stop.lines.length ? stop.lines : linesForStop(stop);
-          setFocus((current) =>
-            current.kind === 'stop' && current.stopId === stop.id
-              ? { kind: 'none' }
-              : { kind: 'stop', stopId: stop.id, lines },
-          );
-          setFollow(true);
-          const match = options.find((option) => lines.includes(option.line));
-          if (match) setSelectedId(match.vehicleId);
-        }}
+        onSelectStop={pickStop}
       />
 
       <View pointerEvents="none" style={styles.scrim} />
@@ -238,21 +454,12 @@ export function RideScreen() {
         <View style={styles.topRow}>
           <View style={[styles.brandChip, { backgroundColor: theme.control }]}>
             <Text style={[styles.word, { color: theme.ink, fontFamily: font.regular }]}>CLUJ BUS</Text>
-            {user.source !== 'idle' ? (
-              <Text style={[styles.preview, { color: theme.muted, fontFamily: font.regular }]}>
-                {live.status === 'live' ? 'Live' : 'Simulare'}
-                {user.source === 'neighborhood' ? ' · Bună Ziua' : ''}
-              </Text>
-            ) : null}
           </View>
         </View>
       </View>
 
       <Pressable
-        onPress={() => {
-          user.share();
-          setFollow(true);
-        }}
+        onPress={relocate}
         style={[styles.locate, { bottom: sheetH + 16, backgroundColor: theme.control }]}
         accessibilityLabel="Locația mea"
       >
@@ -274,27 +481,32 @@ export function RideScreen() {
 
       <View
         onLayout={(event) => setSheetH(event.nativeEvent.layout.height)}
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.sheet,
-          },
-        ]}
+        style={[styles.sheet, { backgroundColor: theme.sheet }]}
       >
         <View style={[styles.grabber, { backgroundColor: theme.grabber }]} />
         <SheetBody
           theme={theme}
           pending={user.source === 'idle'}
-          stopName={ride?.pickup?.name ?? null}
-          walk={ride ? walkLabel(ride.walkM) : ''}
           phase={phase}
+          curbRows={curbRows}
+          chosenStopId={chosenStopId}
+          stopName={chosen?.name ?? ride?.pickup?.name ?? null}
+          walk={chosen ? walkLabel(chosen.walkM) : ride ? walkLabel(ride.walkM) : ''}
           options={options}
           shown={shown}
-          nextBus={nextBus}
-          onSelect={(id) => {
-            setSelectedId(id);
+          onPickRow={(id) => {
+            const row = curbRows.find((item) => item.id === id);
+            if (row) pickStop(row);
+          }}
+          onConfirmStop={() => {
+            if (!chosen) return;
+            const lines = chosen.lines;
+            setFocus({ kind: 'stop', stopId: chosen.id, lines });
+            if (chosen.next) setSelectedId(chosen.next.vehicleId);
+            setPhase('offer');
             setFollow(true);
           }}
+          onSelect={(id) => setSelectedId(id)}
           onSummon={() => {
             if (!shown) return;
             trackedId.current = shown.vehicleId;
@@ -303,36 +515,46 @@ export function RideScreen() {
           }}
           onRelease={() => {
             trackedId.current = null;
-            setPhase('offer');
+            setPhase('picking');
             setFollow(true);
+            setSettleToken((value) => value + 1);
           }}
-          onShowCity={() => {
-            user.share();
-            setFollow(true);
-          }}
+          onShowCity={relocate}
         />
       </View>
     </View>
   );
 }
 
-type Option = ReturnType<typeof assign>['options'][number];
+type Option = {
+  vehicleId: string;
+  fleet: string;
+  line: string;
+  headsign: string;
+  routeId: string;
+  etaSeconds: number;
+  remainingM: number;
+};
 
 function SheetBody(props: {
   theme: Theme;
   pending: boolean;
+  phase: Phase;
+  curbRows: CurbRow[];
+  chosenStopId: string | null;
   stopName: string | null;
   walk: string;
-  phase: Phase;
   options: Option[];
   shown: Option | null;
-  nextBus: Option | null;
+  onPickRow: (id: string) => void;
+  onConfirmStop: () => void;
   onSelect: (id: string) => void;
   onSummon: () => void;
   onRelease: () => void;
   onShowCity: () => void;
 }) {
   const { theme } = props;
+
   if (props.pending) {
     return (
       <View>
@@ -350,150 +572,107 @@ function SheetBody(props: {
     );
   }
 
+  if (props.phase === 'picking') {
+    return (
+      <View>
+        <Text style={[styles.eyebrow, { color: theme.muted, fontFamily: font.medium }]}>LÂNGĂ TINE</Text>
+        <View style={styles.pickList}>
+          {props.curbRows.map((row) => {
+            const active = row.id === props.chosenStopId;
+            return (
+              <Pressable
+                key={row.id}
+                onPress={() => props.onPickRow(row.id)}
+                style={[styles.pickRow, { borderTopColor: theme.hair }]}
+              >
+                <View
+                  style={[
+                    styles.radio,
+                    {
+                      borderColor: active ? theme.ink : '#3A3A3A',
+                      backgroundColor: active ? theme.ink : 'transparent',
+                    },
+                  ]}
+                />
+                <View style={styles.rowCopy}>
+                  <Text style={[styles.pickName, { color: theme.ink, fontFamily: font.medium }]}>{row.name}</Text>
+                  <Text style={[styles.pickWalk, { color: theme.muted, fontFamily: font.regular }]}>
+                    {walkLabel(row.walkM)}
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.pickBus,
+                    {
+                      color: active ? theme.ink : theme.muted,
+                      fontFamily: font.regular,
+                      fontVariant: ['tabular-nums'],
+                    },
+                  ]}
+                >
+                  {busLabel(row.next)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Pressable onPress={props.onConfirmStop} style={[styles.button, { backgroundColor: theme.button }]}>
+          <Text style={[styles.buttonText, { color: theme.buttonText, fontFamily: font.medium }]}>
+            Alege stația
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   if (!props.stopName || !props.shown) {
     return (
       <View>
         <Text style={[styles.eyebrow, { color: theme.muted, fontFamily: font.medium }]}>
-          {props.stopName?.toUpperCase() ?? 'BUNĂ ZIUA'}
+          {props.stopName?.toUpperCase() ?? 'LÂNGĂ TINE'}
         </Text>
         <Text style={[styles.title, { color: theme.ink, fontFamily: font.light }]}>Niciun autobuz</Text>
         <Text style={[styles.sub, { color: theme.muted, fontFamily: font.regular }]}>
           Când vine unul în direcția asta, apare aici.
         </Text>
+        <Pressable onPress={props.onRelease} style={styles.textButton}>
+          <Text style={[styles.textButtonLabel, { color: theme.muted, fontFamily: font.regular }]}>
+            Alege altul
+          </Text>
+        </Pressable>
       </View>
     );
   }
 
   const eta = etaParts(props.shown.etaSeconds);
   const arrived = eta.arrived || props.phase === 'arrived';
-  const eyebrow = props.phase === 'offer' ? `SPRE ${props.shown.headsign}`.toUpperCase() : arrived ? 'A AJUNS' : 'SE APROPIE';
-  const secondMatches = props.nextBus?.headsign === props.shown.headsign;
 
   return (
     <View>
       <Text style={[styles.eyebrow, { color: theme.muted, fontFamily: font.medium }]}>
-        {eyebrow}
+        {`SPRE ${props.shown.headsign}`.toUpperCase()}
       </Text>
+      <Text style={[styles.title, { color: theme.ink, fontFamily: font.light }]}>{props.stopName}</Text>
+      <Text style={[styles.sub, { color: theme.muted, fontFamily: font.regular }]}>{props.walk}</Text>
 
-      {props.phase === 'offer' ? (
-        <>
-          <Text style={[styles.title, { color: theme.ink, fontFamily: font.light }]}>{props.stopName}</Text>
-          <Text style={[styles.sub, { color: theme.muted, fontFamily: font.regular }]}>{props.walk}</Text>
-        </>
-      ) : null}
-
-      {arrived ? (
-        <Text style={[styles.eta, styles.etaWord, { color: theme.ink, fontFamily: font.light }]}>
+      <View style={styles.identity}>
+        <Text
+          style={[
+            styles.lineLarge,
+            { color: theme.ink, fontFamily: font.medium, fontVariant: ['tabular-nums'] },
+          ]}
+        >
           {props.shown.line}
         </Text>
-      ) : (
-        <View style={styles.etaRow}>
-          <Text
-            style={[
-              styles.eta,
-              eta.value === 'acum' && styles.etaWord,
-              arrived && styles.etaWord,
-              { color: theme.ink, fontFamily: font.light, fontVariant: ['tabular-nums'] },
-            ]}
-            allowFontScaling={false}
-          >
-            {arrived && props.phase !== 'offer' ? props.shown.line : eta.value}
+        <View style={styles.rowCopy}>
+          <Text style={[styles.headsign, { color: theme.ink, fontFamily: font.regular }]}>
+            {arrived ? 'la stație' : `spre ${props.shown.headsign}`}
           </Text>
-          {!arrived && eta.unit ? (
-            <Text style={[styles.unit, { color: theme.muted, fontFamily: font.regular }]}>{eta.unit}</Text>
-          ) : null}
+          <Text style={[styles.fleet, { color: theme.muted, fontFamily: font.regular }]}>
+            nr. {props.shown.fleet} · {arrived ? 'acum' : `${eta.value} min`} · {distanceLabel(props.shown.remainingM)}
+          </Text>
         </View>
-      )}
-
-      {props.phase === 'offer' ? (
-        <ScrollView style={styles.list} contentContainerStyle={styles.listContent} nestedScrollEnabled>
-          {props.options.map((option) => {
-            const active = option.vehicleId === props.shown?.vehicleId;
-            const rowEta = etaParts(option.etaSeconds);
-            return (
-              <Pressable
-                key={option.vehicleId}
-                onPress={() => props.onSelect(option.vehicleId)}
-                style={[styles.row, { borderTopColor: theme.hair }]}
-              >
-                <View
-                  style={[
-                    styles.radio,
-                    { borderColor: active ? theme.ink : '#3A3A3A', backgroundColor: active ? theme.ink : 'transparent' },
-                  ]}
-                />
-                <Text
-                  style={[
-                    styles.line,
-                    { color: theme.ink, fontFamily: font.medium, fontVariant: ['tabular-nums'] },
-                  ]}
-                >
-                  {option.line}
-                </Text>
-                <View style={styles.rowCopy}>
-                  <Text style={[styles.headsign, { color: theme.ink, fontFamily: font.regular }]}>
-                    spre {option.headsign}
-                  </Text>
-                  <Text style={[styles.fleet, { color: theme.muted, fontFamily: font.regular }]}>
-                    nr. {option.fleet} · {distanceLabel(option.remainingM)}
-                  </Text>
-                </View>
-                <Text
-                  style={[
-                    styles.rowEta,
-                    { color: active ? theme.ink : theme.muted, fontFamily: font.regular, fontVariant: ['tabular-nums'] },
-                  ]}
-                >
-                  {rowEta.arrived ? 'acum' : `${rowEta.value} min`}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      ) : (
-        <View style={styles.identity}>
-          <Text
-            style={[
-              styles.lineLarge,
-              { color: theme.ink, fontFamily: font.medium, fontVariant: ['tabular-nums'] },
-            ]}
-          >
-            {props.shown.line}
-          </Text>
-          <View style={styles.rowCopy}>
-            <Text style={[styles.headsign, { color: theme.ink, fontFamily: font.regular }]}>
-              {arrived ? 'la stație' : `spre ${props.shown.headsign}`}
-            </Text>
-            <Text style={[styles.fleet, { color: theme.muted, fontFamily: font.regular }]}>
-              nr. {props.shown.fleet}
-              {arrived ? ` · spre ${props.shown.headsign}` : ''}
-            </Text>
-          </View>
-        </View>
-      )}
-
-      {props.phase === 'offer' ? (
-        <Text style={[styles.foot, { color: theme.ink, fontFamily: font.regular }]}>
-          {props.stopName} · {props.walk}
-        </Text>
-      ) : null}
-
-      {props.phase === 'offer' && props.nextBus ? (
-        <Pressable onPress={() => props.onSelect(props.nextBus!.vehicleId)} style={styles.quietRow}>
-          <Text style={[styles.quietRowLabel, { color: theme.muted, fontFamily: font.regular }]}>
-            {props.nextBus.line}
-            {!secondMatches ? ` · ${props.nextBus.headsign}` : ''}
-            {' · '}
-            {Math.max(1, Math.round(props.nextBus.etaSeconds / 60))} min
-          </Text>
-        </Pressable>
-      ) : null}
-
-      {props.phase !== 'offer' ? (
-        <Text style={[styles.foot, { color: theme.muted, fontFamily: font.regular }]}>
-          {props.stopName} · {props.walk}
-        </Text>
-      ) : null}
+      </View>
 
       {props.phase === 'offer' ? (
         <Pressable onPress={props.onSummon} style={[styles.button, { backgroundColor: theme.button }]}>
@@ -508,6 +687,14 @@ function SheetBody(props: {
       ) : null}
 
       {props.phase === 'tracking' ? (
+        <Pressable onPress={props.onRelease} style={styles.textButton}>
+          <Text style={[styles.textButtonLabel, { color: theme.muted, fontFamily: font.regular }]}>
+            Alege altul
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {props.phase === 'offer' ? (
         <Pressable onPress={props.onRelease} style={styles.textButton}>
           <Text style={[styles.textButtonLabel, { color: theme.muted, fontFamily: font.regular }]}>
             Alege altul
@@ -549,11 +736,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 14,
     letterSpacing: 2.6,
-  },
-  preview: {
-    marginTop: 2,
-    fontSize: 12,
-    lineHeight: 16,
   },
   locate: {
     position: 'absolute',
@@ -609,30 +791,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 20,
   },
-  etaRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    marginTop: 16,
-  },
-  eta: {
-    fontSize: 84,
-    lineHeight: 84,
-    letterSpacing: -3,
-  },
-  etaWord: {
-    fontSize: 56,
-    lineHeight: 60,
-    letterSpacing: -1.5,
-  },
-  unit: {
-    marginLeft: 8,
-    marginBottom: 12,
-    fontSize: 15,
-    lineHeight: 20,
-  },
-  list: { marginTop: 24, maxHeight: 180 },
-  listContent: { paddingBottom: 4 },
-  row: {
+  pickList: { marginTop: 16 },
+  pickRow: {
     minHeight: 64,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
@@ -645,28 +805,23 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     borderWidth: 1,
   },
-  line: { fontSize: 17, lineHeight: 22, width: 36 },
-  lineLarge: { fontSize: 22, lineHeight: 28, width: 36 },
   rowCopy: { flex: 1 },
+  pickName: { fontSize: 17, lineHeight: 22 },
+  pickWalk: { marginTop: 1, fontSize: 15, lineHeight: 20 },
+  pickBus: { fontSize: 15, lineHeight: 20 },
+  lineLarge: { fontSize: 22, lineHeight: 28, width: 36 },
   headsign: { fontSize: 15, lineHeight: 20 },
   fleet: { marginTop: 1, fontSize: 13, lineHeight: 16 },
-  rowEta: { fontSize: 15, lineHeight: 20 },
   identity: {
-    marginTop: 8,
+    marginTop: 16,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
-  foot: { marginTop: 16, fontSize: 14, lineHeight: 20 },
-  quietRow: {
-    marginTop: 8,
-    paddingVertical: 12,
-  },
-  quietRowLabel: { fontSize: 15, lineHeight: 20 },
   button: {
     marginTop: 20,
     height: 54,
-    borderRadius: 12,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
