@@ -36,6 +36,7 @@ export type RideMapProps = {
   stops?: MapStop[];
   focus?: MapFocus;
   routePaths?: LngLat[][];
+  etaBubble?: string | null;
   onSelectLine?: (line: string) => void;
   onSelectStop?: (stop: MapStop) => void;
 };

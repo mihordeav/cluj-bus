@@ -187,9 +187,16 @@ export function RideScreen() {
           point: { lon: bus.lon, lat: bus.lat },
         }))
       : undefined;
+  const shownEta = shown ? etaParts(shown.etaSeconds) : null;
+  const etaBubble =
+    shown && shownEta
+      ? shownEta.arrived || phase === 'arrived'
+        ? 'acum'
+        : `${shownEta.value} min`
+      : null;
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.sheet }]}>
+    <View style={[styles.root, { backgroundColor: theme.stage }]}>
       <RideMap
         theme="dark"
         user={user.point}
@@ -204,6 +211,7 @@ export function RideScreen() {
         routePaths={routePaths}
         stops={mapStops}
         focus={focus}
+        etaBubble={etaBubble}
         onSelectLine={(line) => {
           setFocus((current) =>
             current.kind === 'line' && current.line === line ? { kind: 'none' } : { kind: 'line', line },
@@ -228,7 +236,7 @@ export function RideScreen() {
       <View pointerEvents="none" style={styles.scrim} />
       <View style={[styles.chrome, { paddingTop: top }]} pointerEvents="box-none">
         <View style={styles.topRow}>
-          <View>
+          <View style={[styles.brandChip, { backgroundColor: theme.control }]}>
             <Text style={[styles.word, { color: theme.ink, fontFamily: font.regular }]}>CLUJ BUS</Text>
             {user.source !== 'idle' ? (
               <Text style={[styles.preview, { color: theme.muted, fontFamily: font.regular }]}>
@@ -237,23 +245,22 @@ export function RideScreen() {
               </Text>
             ) : null}
           </View>
-          <View style={styles.topActions}>
-            <Pressable
-              onPress={() => {
-                user.share();
-                setFollow(true);
-              }}
-              style={[styles.iconButton, { backgroundColor: theme.control }]}
-              accessibilityLabel="Locația mea"
-            >
-              <View style={styles.cross}>
-                <View style={[styles.crossH, { backgroundColor: theme.ink }]} />
-                <View style={[styles.crossV, { backgroundColor: theme.ink }]} />
-              </View>
-            </Pressable>
-          </View>
         </View>
       </View>
+
+      <Pressable
+        onPress={() => {
+          user.share();
+          setFollow(true);
+        }}
+        style={[styles.locate, { bottom: sheetH + 16, backgroundColor: theme.control }]}
+        accessibilityLabel="Locația mea"
+      >
+        <View style={styles.cross}>
+          <View style={[styles.crossH, { backgroundColor: theme.ink }]} />
+          <View style={[styles.crossV, { backgroundColor: theme.ink }]} />
+        </View>
+      </Pressable>
 
       <Text
         style={[
@@ -531,7 +538,12 @@ const styles = StyleSheet.create({
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
+  },
+  brandChip: {
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
   word: {
     fontSize: 11,
@@ -543,11 +555,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
   },
-  topActions: { flexDirection: 'row', gap: 8 },
-  iconButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+  locate: {
+    position: 'absolute',
+    right: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -566,8 +579,8 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     paddingHorizontal: 24,
     paddingTop: 10,
     paddingBottom: 24,
@@ -575,10 +588,10 @@ const styles = StyleSheet.create({
   },
   grabber: {
     alignSelf: 'center',
-    width: 32,
-    height: 3,
-    borderRadius: 1.5,
-    marginBottom: 20,
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    marginBottom: 18,
   },
   eyebrow: {
     fontSize: 11,
@@ -652,8 +665,8 @@ const styles = StyleSheet.create({
   quietRowLabel: { fontSize: 15, lineHeight: 20 },
   button: {
     marginTop: 20,
-    height: 52,
-    borderRadius: 26,
+    height: 54,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
